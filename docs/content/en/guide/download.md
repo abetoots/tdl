@@ -167,7 +167,7 @@ tdl dl -f group.json \
 
 Replace `CHAT` with the group's username or ID. This creates folders like `5 Releases` and `1 General`. Files from chats without topics go into `0`. See the [Template Guide](/guide/template) for both fields.
 
-To download only some topics, export each one with `--topic`, then pass all the files to one run. `tdl chat ls` lists each group's topic IDs. Leave out the export of a topic with no media: an export with no messages currently ends the run before the files after it.
+To download only some topics, export each one with `--topic`, then pass all the files to one run. `tdl chat ls` lists each group's topic IDs.
 
 {{< command >}}
 tdl chat export -c CHAT --topic 5 -o topic-5.json
