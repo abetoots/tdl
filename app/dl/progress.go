@@ -127,30 +127,40 @@ func (p *progress) err() error {
 }
 
 func (p *progress) donePost(elem *iterElem) error {
-	p.it.tempMu.Lock()
-	defer p.it.tempMu.Unlock()
-	defer delete(p.it.temps, elem)
-
+	finalPath := elem.finalPath
+	var detectErr error
 	if p.opts.RewriteExt {
 		mime, err := mimetype.DetectFile(elem.to.Name())
 		if err != nil {
-			return errors.Wrap(err, "detect mime")
-		}
-		ext := mime.Extension()
-		if ext != "" && filepath.Ext(elem.finalPath) != ext {
-			dir, name := filepath.Split(elem.finalPath)
-			elem.finalPath = filepath.Join(dir, fsutil.GetNameWithoutExt(name)+ext)
+			detectErr = errors.Wrap(err, "detect mime")
+		} else if ext := mime.Extension(); ext != "" && filepath.Ext(finalPath) != ext {
+			dir, name := filepath.Split(finalPath)
+			finalPath = filepath.Join(dir, fsutil.GetNameWithoutExt(name)+ext)
 		}
 	}
 
-	finalPath := filepath.Clean(elem.finalPath)
-	dest, err := os.Stat(finalPath)
-	if err == nil {
-		if p.it.runningTemp(dest, elem) {
+	p.it.tempMu.Lock()
+	defer p.it.tempMu.Unlock()
+	defer delete(p.it.temps, elem)
+	if detectErr != nil {
+		return detectErr
+	}
+	elem.finalPath = finalPath
+
+	finalPath = filepath.Clean(finalPath)
+	resolved := resolvedTempPath(finalPath)
+	dest, _ := os.Lstat(finalPath)
+	own := p.it.temps[elem]
+	matchesOwn := dest != nil && own != nil && sameFile(dest, own)
+	for other, temp := range p.it.temps {
+		if other == elem {
+			continue
+		}
+		// aliases missed by both the path and file id checks are unprotected.
+		if resolved == resolvedTempPath(other.to.Name()) ||
+			(dest != nil && temp != nil && !matchesOwn && sameFile(dest, temp)) {
 			return errors.Errorf("destination %q is a running download's temporary file", finalPath)
 		}
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return errors.Wrap(err, "check destination")
 	}
 
 	if err := os.Rename(elem.to.Name(), finalPath); err != nil {
