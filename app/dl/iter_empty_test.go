@@ -75,15 +75,40 @@ func TestIterEmptyExports(t *testing.T) {
 func TestResumeFingerprintIncludesEmptyExport(t *testing.T) {
 	// the original fingerprint hashes chat and message ids in this order: 1, 10, 2, 3, 20.
 	const original = "1201f7be709e72587cb8c574a50858a7fb4ead199de764a262dae83b1ec5d1ff"
-	it, err := newIter(nil, nil, [][]*tmessage.Dialog{
-		{{Peer: &tg.InputPeerChat{ChatID: 1}, Messages: []int{10}}},
-		{{Peer: &tg.InputPeerChat{ChatID: 2}}},
-		{{Peer: &tg.InputPeerChat{ChatID: 3}, Messages: []int{20}}},
-	}, Options{}, 0)
+	ctx := t.Context()
+	last := &tg.InputPeerUser{UserID: 3}
+	api := tg.NewClient(telegram.InvokeFunc(func(_ context.Context, input bin.Encoder, output bin.Decoder) error {
+		req, ok := input.(*tg.MessagesGetHistoryRequest)
+		if !ok {
+			return fmt.Errorf("unexpected request %T", input)
+		}
+		peer, ok := req.Peer.(*tg.InputPeerUser)
+		if !ok || peer.UserID != last.UserID || req.OffsetID != 21 {
+			return fmt.Errorf("unexpected history request %v", req)
+		}
+		message := topicTitleTestMessage(20, 0)
+		message.PeerID = &tg.PeerUser{UserID: last.UserID}
+		output.(*tg.MessagesMessagesBox).Messages = &tg.MessagesMessages{Messages: []tg.MessageClass{message}}
+		return nil
+	}))
+	manager := (peers.Options{Cache: &peers.InmemoryCache{}}).Build(api)
+	require.NoError(t, manager.Apply(ctx, []tg.UserClass{&tg.User{ID: 3}}, nil))
+	it, err := newIter(topicTitleTestPool{api: api}, manager, [][]*tmessage.Dialog{
+		{{Peer: &tg.InputPeerUser{UserID: 1}, Messages: []int{10}}},
+		{{Peer: &tg.InputPeerUser{UserID: 2}}},
+		{{Peer: last, Messages: []int{20}}},
+	}, Options{Dir: t.TempDir(), Template: "{{.MessageID}}.bin"}, 0)
 	require.NoError(t, err)
 	assert.Equal(t, original, it.Fingerprint())
 	assert.Equal(t, 2, it.Total())
-	store := resumeTestStorage{key.Resume(original): []byte(`{"1":{}}`)}
-	require.NoError(t, resume(t.Context(), store, it, false))
-	assert.Equal(t, map[int]struct{}{1: {}}, it.Finished())
+	store := resumeTestStorage{key.Resume(original): []byte(`{"0":{}}`)}
+	require.NoError(t, resume(ctx, store, it, false))
+	require.Equal(t, map[int]struct{}{0: {}}, it.Finished())
+	require.True(t, it.Next(ctx), "resume should yield the message after the empty export")
+	elem := it.Value().(*iterElem)
+	require.NoError(t, elem.to.Close())
+	assert.Equal(t, 20, elem.fromMsg.ID)
+	assert.Equal(t, 1, elem.logicalPos)
+	assert.False(t, it.Next(ctx))
+	assert.NoError(t, it.Err())
 }
