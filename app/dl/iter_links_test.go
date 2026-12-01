@@ -19,11 +19,21 @@ func TestSortDialogsBreaksPeerTypeTies(t *testing.T) {
 	sortDialogs(second, false)
 	assert.Equal(t, first, second)
 	assert.Equal(t, fingerprint(first), fingerprint(second))
+	assert.Equal(t, "1b90c506b118611fca634241b4b61d680a6635303ab649f902234be1a90fab8e", fingerprint(first))
 
 	other := &tmessage.Dialog{Peer: &tg.InputPeerUser{UserID: 42, AccessHash: 99}, Messages: []int{5}}
 	ties := []*tmessage.Dialog{user, other}
 	sortDialogs(ties, false)
 	assert.Equal(t, []*tmessage.Dialog{user, other}, ties)
+}
+
+func TestFingerprintWithRepeatedPeerIDs(t *testing.T) {
+	dialogs := make([]*tmessage.Dialog, 40)
+	for n := range dialogs {
+		dialogs[n] = &tmessage.Dialog{Peer: &tg.InputPeerUser{UserID: int64(n % 3)}, Messages: []int{n}}
+	}
+	sortDialogs(dialogs, false)
+	assert.Equal(t, "dc87bc87ee48a2225c8fbf6392c5dbf3485716f69c18607b0e10bd3ee48653f5", fingerprint(dialogs))
 }
 
 func TestFingerprintWithDistinctPeerIDs(t *testing.T) {
