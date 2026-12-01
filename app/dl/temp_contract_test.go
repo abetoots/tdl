@@ -17,6 +17,11 @@ import (
 	"github.com/iyear/tdl/core/tmedia"
 )
 
+const (
+	tempTestFilename = "clip.bin"
+	windowsOS        = "windows"
+)
+
 func setTestSameFile(t *testing.T, compare func(os.FileInfo, os.FileInfo) bool) {
 	t.Helper()
 	original := sameFile
@@ -59,7 +64,7 @@ func TestTempFileBadIdentity(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			setTestSameFile(t, func(os.FileInfo, os.FileInfo) bool { return tc.same })
 			it, p, _ := newTempTest(t, false)
-			final := filepath.Join(it.opts.Dir, "clip.bin")
+			final := filepath.Join(it.opts.Dir, tempTestFilename)
 			require.NoError(t, os.WriteFile(final, []byte("existing"), 0o644))
 			first := openTempWithinTimeout(t, it, final)
 			second := openTempWithinTimeout(t, it, final)
@@ -103,10 +108,10 @@ func TestTempFileIdentityFalsePaths(t *testing.T) {
 					t.Skipf("directory symlink unavailable: %v", err)
 				}
 			}
-			final := filepath.Join(dir, "clip.bin")
+			final := filepath.Join(dir, tempTestFilename)
 			first := openTempWithinTimeout(t, it, final)
 			writeTempTest(t, first, "first")
-			second := openTempWithinTimeout(t, it, filepath.Join(alias, "clip.bin"))
+			second := openTempWithinTimeout(t, it, filepath.Join(alias, tempTestFilename))
 			assertTempContent(t, first.to.Name(), "first")
 			assert.Regexp(t, `^\.tdl-[0-9a-f]{16}\.tmp$`, filepath.Base(second.to.Name()))
 			contender := openTempWithinTimeout(t, it, filepath.Join(alias, "clip.bin.tmp"))
@@ -146,7 +151,7 @@ func TestTempFileMixedIdentityKeepsBoth(t *testing.T) {
 
 func TestTempFileClosedPathDisappears(t *testing.T) {
 	it, p, _ := newTempTest(t, false)
-	final := filepath.Join(it.opts.Dir, "clip.bin")
+	final := filepath.Join(it.opts.Dir, tempTestFilename)
 	first := openTempWithinTimeout(t, it, final)
 	require.NoError(t, first.to.Close())
 	// move the closed file away so the iterator sees the same missing entry as an unlink.
@@ -160,7 +165,7 @@ func TestTempFileClosedPathDisappears(t *testing.T) {
 
 func TestTempFilePreservesMovedActiveBytes(t *testing.T) {
 	it, _, _ := newTempTest(t, false)
-	first := openTempWithinTimeout(t, it, filepath.Join(it.opts.Dir, "clip.bin"))
+	first := openTempWithinTimeout(t, it, filepath.Join(it.opts.Dir, tempTestFilename))
 	writeTempTest(t, first, "first payload")
 	require.NoError(t, first.to.Close())
 	final := filepath.Join(it.opts.Dir, "moved.bin")
@@ -172,19 +177,20 @@ func TestTempFilePreservesMovedActiveBytes(t *testing.T) {
 }
 
 func TestTempFileReplacesLeftoversSafely(t *testing.T) {
-	for _, kind := range []string{"hard link", "symlink", "dangling", "directory", "read only"} {
+	const dangling = "dangling"
+	for _, kind := range []string{"hard link", "symlink", dangling, "directory", "read only"} {
 		t.Run(kind, func(t *testing.T) {
 			it, p, _ := newTempTest(t, false)
-			final := filepath.Join(it.opts.Dir, "clip.bin")
+			final := filepath.Join(it.opts.Dir, tempTestFilename)
 			preferred := final + tempExt
 			userFile := filepath.Join(it.opts.Dir, "user.bin")
-			if kind != "dangling" {
+			if kind != dangling {
 				require.NoError(t, os.WriteFile(userFile, []byte("user data"), 0o644))
 			}
 			switch kind {
 			case "hard link":
 				require.NoError(t, os.Link(userFile, preferred))
-			case "symlink", "dangling":
+			case "symlink", dangling:
 				if err := os.Symlink(userFile, preferred); err != nil {
 					t.Skipf("file symlink unavailable: %v", err)
 				}
@@ -210,7 +216,7 @@ func TestTempFileReplacesLeftoversSafely(t *testing.T) {
 			require.NoError(t, elem.to.Close())
 			require.NoError(t, p.donePost(elem))
 			assertTempContent(t, final, "new data")
-			if kind == "dangling" {
+			if kind == dangling {
 				assert.NoFileExists(t, userFile)
 			} else {
 				assertTempContent(t, userFile, "user data")
@@ -234,7 +240,7 @@ func TestTempFileAlternatesRetryExclusiveInDirectory(t *testing.T) {
 	}
 	var elements []*iterElem
 	for pos := range 4 {
-		elem := queueTempTest(t, it, p, filepath.Join("nested", "clip.bin"), pos)
+		elem := queueTempTest(t, it, p, filepath.Join("nested", tempTestFilename), pos)
 		assert.Equal(t, dir, filepath.Dir(elem.to.Name()))
 		if pos > 0 {
 			assert.Equal(t, fmt.Sprintf(".tdl-%016x.tmp", pos+1), filepath.Base(elem.to.Name()))
@@ -254,7 +260,7 @@ func TestTempFileAlternatesRetryExclusiveInDirectory(t *testing.T) {
 
 func TestTempFileAlternatesBounded(t *testing.T) {
 	it, _, _ := newTempTest(t, false)
-	final := filepath.Join(it.opts.Dir, "clip.bin")
+	final := filepath.Join(it.opts.Dir, tempTestFilename)
 	openTempWithinTimeout(t, it, final)
 	const name = ".tdl-0000000000000001.tmp"
 	require.NoError(t, os.WriteFile(filepath.Join(it.opts.Dir, name), nil, 0o644))
@@ -269,7 +275,7 @@ func TestTempFileAlternatesBounded(t *testing.T) {
 }
 
 func TestTempFileCreationMode(t *testing.T) {
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == windowsOS {
 		t.Skip("windows permission bits do not distinguish mode 0600 from 0666")
 	}
 	it, _, _ := newTempTest(t, false)
@@ -278,7 +284,7 @@ func TestTempFileCreationMode(t *testing.T) {
 	info, err := reference.Stat()
 	require.NoError(t, reference.Close())
 	require.NoError(t, err)
-	final := filepath.Join(it.opts.Dir, "clip.bin")
+	final := filepath.Join(it.opts.Dir, tempTestFilename)
 	for range 2 {
 		elem := openTempWithinTimeout(t, it, final)
 		actual, err := elem.to.Stat()
@@ -288,12 +294,13 @@ func TestTempFileCreationMode(t *testing.T) {
 }
 
 func TestTempFileUncertainIdentityPreservesLeftover(t *testing.T) {
-	for _, kind := range []string{"false positive", "running final lookup", "preferred lookup"} {
+	const preferredLookup = "preferred lookup"
+	for _, kind := range []string{"false positive", "running final lookup", preferredLookup} {
 		t.Run(kind, func(t *testing.T) {
 			it, _, _ := newTempTest(t, false)
-			final := filepath.Join(it.opts.Dir, "clip.bin")
+			final := filepath.Join(it.opts.Dir, tempTestFilename)
 			preferred := final + tempExt
-			if kind != "preferred lookup" {
+			if kind != preferredLookup {
 				require.NoError(t, os.WriteFile(preferred, []byte("leftover"), 0o644))
 			}
 			var loop string
@@ -304,7 +311,7 @@ func TestTempFileUncertainIdentityPreservesLeftover(t *testing.T) {
 			case "running final lookup":
 				other := openTempWithinTimeout(t, it, filepath.Join(it.opts.Dir, "other.bin"))
 				loop = other.finalPath
-			case "preferred lookup":
+			case preferredLookup:
 				loop = preferred
 			}
 			if loop != "" {
@@ -314,7 +321,7 @@ func TestTempFileUncertainIdentityPreservesLeftover(t *testing.T) {
 			}
 			elem := openTempWithinTimeout(t, it, final)
 			assert.NotEqual(t, preferred, elem.to.Name())
-			if kind == "preferred lookup" {
+			if kind == preferredLookup {
 				target, err := os.Readlink(preferred)
 				require.NoError(t, err)
 				assert.Equal(t, loop, target)
@@ -327,7 +334,7 @@ func TestTempFileUncertainIdentityPreservesLeftover(t *testing.T) {
 
 func TestTempFileNeverUnlinksDirectory(t *testing.T) {
 	it, _, _ := newTempTest(t, false)
-	final := filepath.Join(it.opts.Dir, "clip.bin")
+	final := filepath.Join(it.opts.Dir, tempTestFilename)
 	preferred := final + tempExt
 	require.NoError(t, os.WriteFile(final, []byte("final"), 0o644))
 	require.NoError(t, os.WriteFile(preferred, []byte("leftover"), 0o644))
@@ -352,14 +359,14 @@ func TestTempFilePublishesOverDestinationSymlink(t *testing.T) {
 			it, p, _ := newTempTest(t, false)
 			victim := queueTempTest(t, it, p, "active.bin", 0)
 			writeTempTest(t, victim, "active payload")
-			elem := queueTempTest(t, it, p, "clip.bin", 1)
+			elem := queueTempTest(t, it, p, tempTestFilename, 1)
 			writeTempTest(t, elem, "new payload")
 			target := victim.to.Name()
 			switch kind {
 			case "loop":
 				target = elem.finalPath
 			case "unreadable target":
-				if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+				if runtime.GOOS == windowsOS || os.Geteuid() == 0 {
 					t.Skip("requires unix permission bits and an unprivileged user")
 				}
 				unreadable := filepath.Join(it.opts.Dir, "unreadable")
@@ -382,11 +389,11 @@ func TestTempFilePublishesOverDestinationSymlink(t *testing.T) {
 }
 
 func TestTempFileMIMEFailureDoesNotFinish(t *testing.T) {
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == windowsOS {
 		t.Skip("windows cannot move a file while its download handle is open")
 	}
 	it, p, w := newTempTest(t, true)
-	elem := queueTempTest(t, it, p, "clip.bin", 0)
+	elem := queueTempTest(t, it, p, tempTestFilename, 0)
 	require.NoError(t, os.Rename(elem.to.Name(), elem.to.Name()+".moved"))
 	require.NoError(t, os.Mkdir(elem.to.Name(), 0o755))
 	p.OnDone(elem, nil)
@@ -408,7 +415,7 @@ func (it *tempDownloadIter) Next(ctx context.Context) bool {
 		return false
 	}
 	message := topicTitleTestMessage(it.next+1, 0)
-	message.Message = "clip.bin"
+	message.Message = tempTestFilename
 	ok, _ := it.processSingle(ctx, message, fakePeer{}, it.next)
 	it.next++
 	return ok
@@ -435,7 +442,7 @@ func TestTempFileConcurrentDownloader(t *testing.T) {
 	assert.NoError(t, p.err())
 	assert.Len(t, it.Finished(), 8)
 	assert.Empty(t, it.temps)
-	assertTempContent(t, filepath.Join(it.opts.Dir, "clip.bin"), downloadTestContent)
+	assertTempContent(t, filepath.Join(it.opts.Dir, tempTestFilename), downloadTestContent)
 }
 
 func TestTempFileChecksAllRunningElements(t *testing.T) {
