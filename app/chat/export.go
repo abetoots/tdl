@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"iter"
 	"math"
@@ -86,44 +87,10 @@ func Export(ctx context.Context, c *telegram.Client, kvd storage.Storage, opts E
 		return fmt.Errorf("failed to get peer: %w", err)
 	}
 
-	color.Yellow("WARN: Export only generates minimal JSON for tdl download, not for backup.")
-	color.Cyan("Occasional suspensions are due to Telegram rate limitations, please wait a moment.")
-	fmt.Println()
-
-	color.Blue("Type: %s | Input: %v", opts.Type, opts.Input)
-
-	pw := prog.New(progress.FormatNumber)
-	pw.SetUpdateFrequency(200 * time.Millisecond)
-	pw.Style().Visibility.TrackerOverall = false
-	pw.Style().Visibility.ETA = false
-	pw.Style().Visibility.Percentage = false
-
-	tracker := prog.AppendTracker(pw, progress.FormatNumber, fmt.Sprintf("%s-%d", peer.VisibleName(), peer.ID()), 0)
-
-	go pw.Render()
-
-	var q messages.Query
-	switch {
-	case opts.Thread != 0: // topic messages, reply messages
-		q = query.NewQuery(c.API()).Messages().GetReplies(peer.InputPeer()).MsgID(opts.Thread)
-	default: // history
-		q = query.NewQuery(c.API()).Messages().GetHistory(peer.InputPeer())
-	}
-	f, err := os.Create(opts.Output)
-	if err != nil {
-		return err
-	}
-	defer multierr.AppendInvoke(&rerr, multierr.Close(f))
-
-	enc := jx.NewStreamingEncoder(f, 512)
-	defer multierr.AppendInvoke(&rerr, multierr.Close(enc))
-
-	// process thread is reply type and peer is broadcast channel,
-	// so we need to set discussion group id instead of broadcast id
+	// broadcast replies belong to the linked discussion group.
 	id := peer.ID()
 	if p, ok := peer.(peers.Channel); opts.Thread != 0 && ok && p.IsBroadcast() {
-		bc, _ := p.ToBroadcast()
-		raw, err := bc.FullRaw(ctx)
+		raw, err := p.FullRaw(ctx)
 		if err != nil {
 			return fmt.Errorf("failed to get broadcast full raw: %w", err)
 		}
@@ -133,87 +100,167 @@ func Export(ctx context.Context, c *telegram.Client, kvd storage.Storage, opts E
 		}
 	}
 
-	enc.ObjStart()
-	defer enc.ObjEnd()
-	enc.Field("id", func(e *jx.Encoder) { e.Int64(id) })
+	color.Yellow("WARN: Export only generates minimal JSON for tdl download, not for backup.")
+	color.Cyan("Occasional suspensions are due to Telegram rate limitations, please wait a moment.")
+	fmt.Println()
 
-	enc.FieldStart("messages")
-	enc.ArrStart()
-	defer enc.ArrEnd()
+	color.Blue("Type: %s | Input: %v", opts.Type, opts.Input)
 
-	count := int64(0)
+	pw := prog.New(progress.FormatNumber)
+	pw.SetAutoStop(true)
+	pw.SetUpdateFrequency(200 * time.Millisecond)
+	pw.Style().Visibility.TrackerOverall = false
+	pw.Style().Visibility.ETA = false
+	pw.Style().Visibility.Percentage = false
 
-loop:
-	for msg, err := range exportHistory(ctx, q, opts) {
-		if err != nil {
-			return err
+	tracker := prog.AppendTracker(pw, progress.FormatNumber, fmt.Sprintf("%s-%d", peer.VisibleName(), peer.ID()), 0)
+
+	rendered := make(chan struct{})
+	go func() {
+		defer close(rendered)
+		pw.Render()
+	}()
+	defer func() {
+		if rerr != nil {
+			tracker.MarkAsErrored()
+		} else {
+			tracker.MarkAsDone()
 		}
-		switch opts.Type {
-		case ExportTypeTime:
-			if msg.GetDate() < opts.Input[0] {
-				break loop
+		<-rendered
+	}()
+
+	var q messages.Query
+	switch {
+	case opts.Thread != 0: // topic messages, reply messages
+		q = query.NewQuery(c.API()).Messages().GetReplies(peer.InputPeer()).MsgID(opts.Thread)
+	default: // history
+		q = query.NewQuery(c.API()).Messages().GetHistory(peer.InputPeer())
+	}
+	return writeExport(ctx, opts.Output, func(f *os.File) (rerr error) {
+		enc := jx.NewStreamingEncoder(f, 512)
+		defer multierr.AppendInvoke(&rerr, multierr.Close(enc))
+
+		enc.ObjStart()
+		defer enc.ObjEnd()
+		enc.Field("id", func(e *jx.Encoder) { e.Int64(id) })
+
+		enc.FieldStart("messages")
+		enc.ArrStart()
+		defer enc.ArrEnd()
+
+		count := int64(0)
+
+	loop:
+		for msg, err := range exportHistory(ctx, q, opts) {
+			if err != nil {
+				return err
 			}
-			if msg.GetDate() > opts.Input[1] {
+			switch opts.Type {
+			case ExportTypeTime:
+				if msg.GetDate() < opts.Input[0] {
+					break loop
+				}
+				if msg.GetDate() > opts.Input[1] {
+					continue
+				}
+			case ExportTypeId:
+				if msg.GetID() < opts.Input[0] {
+					break loop
+				}
+			case ExportTypeLast:
+				if count >= int64(opts.Input[0]) {
+					break loop
+				}
+			}
+
+			m, ok := msg.(*tg.Message)
+			if !ok {
 				continue
 			}
-		case ExportTypeId:
-			if msg.GetID() < opts.Input[0] {
-				break loop
+			// only get media messages
+			media, ok := tmedia.GetMedia(m)
+			if !ok && !opts.All {
+				continue
 			}
-		case ExportTypeLast:
-			if count >= int64(opts.Input[0]) {
-				break loop
+
+			b, err := texpr.Run(filter, texpr.ConvertEnvMessage(m))
+			if err != nil {
+				return fmt.Errorf("failed to run filter: %w", err)
 			}
+			if !b.(bool) { // filtered
+				continue
+			}
+
+			fileName := ""
+			if media != nil { // #207
+				fileName = media.Name
+			}
+			t := &Message{
+				ID:   m.ID,
+				Type: "message",
+				File: fileName,
+			}
+			if opts.WithContent {
+				t.Date = m.Date
+				t.Text = m.Message
+			}
+			if opts.Raw {
+				t.Raw = m
+			}
+
+			mb, err := json.Marshal(t)
+			if err != nil {
+				return fmt.Errorf("failed to marshal message: %w", err)
+			}
+			enc.Raw(mb)
+
+			count++
+			tracker.SetValue(count)
 		}
 
-		m, ok := msg.(*tg.Message)
-		if !ok {
-			continue
-		}
-		// only get media messages
-		media, ok := tmedia.GetMedia(m)
-		if !ok && !opts.All {
-			continue
-		}
+		return nil
+	})
+}
 
-		b, err := texpr.Run(filter, texpr.ConvertEnvMessage(m))
-		if err != nil {
-			return fmt.Errorf("failed to run filter: %w", err)
-		}
-		if !b.(bool) { // filtered
-			continue
-		}
-
-		fileName := ""
-		if media != nil { // #207
-			fileName = media.Name
-		}
-		t := &Message{
-			ID:   m.ID,
-			Type: "message",
-			File: fileName,
-		}
-		if opts.WithContent {
-			t.Date = m.Date
-			t.Text = m.Message
-		}
-		if opts.Raw {
-			t.Raw = m
-		}
-
-		mb, err := json.Marshal(t)
-		if err != nil {
-			return fmt.Errorf("failed to marshal message: %w", err)
-		}
-		enc.Raw(mb)
-
-		count++
-		tracker.SetValue(count)
+func writeExport(ctx context.Context, output string, write func(*os.File) error) (rerr error) {
+	info, err := os.Stat(output)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 
-	tracker.MarkAsDone()
-	prog.Wait(ctx, pw)
-	return nil
+	path, flags, mode := output, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, os.FileMode(0666)
+	if info == nil || info.Mode().IsRegular() {
+		// an exclusive open keeps other files and in-flight exports safe.
+		path, flags = output+".tmp", os.O_WRONLY|os.O_CREATE|os.O_EXCL
+		if info != nil {
+			mode = info.Mode().Perm()
+		}
+	}
+	f, err := os.OpenFile(path, flags, mode)
+	if err != nil {
+		return err
+	}
+
+	finished := false
+	defer func() {
+		multierr.AppendInto(&rerr, f.Close())
+		if path == output {
+			return
+		}
+		if finished && rerr == nil {
+			rerr = ctx.Err()
+			if rerr == nil {
+				rerr = os.Rename(path, output)
+				if rerr == nil {
+					return
+				}
+			}
+		}
+		multierr.AppendInto(&rerr, os.Remove(path))
+	}()
+	rerr = write(f)
+	finished = true
+	return rerr
 }
 
 func exportHistory(ctx context.Context, q messages.Query, opts ExportOptions) iter.Seq2[tg.NotEmptyMessage, error] {
