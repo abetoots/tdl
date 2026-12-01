@@ -165,8 +165,14 @@ func (i *iter) process(ctx context.Context) (ret bool, skip bool) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 
-	// end of iteration or error occurred
-	if i.dialogIndex >= len(i.dialogs) || i.messageIndex >= len(i.dialogs[i.dialogIndex].Messages) || i.err != nil {
+	if i.err != nil {
+		return false, false
+	}
+	for i.dialogIndex < len(i.dialogs) && i.messageIndex >= len(i.dialogs[i.dialogIndex].Messages) {
+		i.dialogIndex++
+		i.messageIndex = 0
+	}
+	if i.dialogIndex == len(i.dialogs) {
 		return false, false
 	}
 
