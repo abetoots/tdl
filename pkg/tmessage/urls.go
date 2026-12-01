@@ -3,6 +3,7 @@ package tmessage
 import (
 	"context"
 
+	"github.com/gotd/td/constant"
 	"go.uber.org/zap"
 
 	"github.com/iyear/tdl/core/dcpool"
@@ -14,7 +15,8 @@ import (
 func FromURL(ctx context.Context, pool dcpool.Pool, kvd storage.Storage, urls []string) ParseSource {
 	return func() ([]*Dialog, error) {
 		manager := storage.PeerOptions(kvd).Build(pool.Default(ctx))
-		msgMap := make(map[int64]*Dialog)
+		msgMap := make(map[constant.TDLibPeerID]*Dialog)
+		msgs := make([]*Dialog, 0)
 
 		for _, u := range urls {
 			ch, msgid, err := tutil.ParseMessageLink(ctx, manager, u)
@@ -27,18 +29,15 @@ func FromURL(ctx context.Context, pool dcpool.Pool, kvd storage.Storage, urls []
 				zap.String("peer_name", ch.VisibleName()),
 				zap.Int("msg", msgid))
 
-			// init map value
-			if _, ok := msgMap[ch.ID()]; !ok {
-				msgMap[ch.ID()] = &Dialog{Peer: ch.InputPeer(), Messages: []int{}}
+			key := ch.TDLibPeerID()
+			msg, ok := msgMap[key]
+			if !ok {
+				msg = &Dialog{Peer: ch.InputPeer()}
+				msgMap[key] = msg
+				msgs = append(msgs, msg)
 			}
 
-			msgMap[ch.ID()].Messages = append(msgMap[ch.ID()].Messages, msgid)
-		}
-
-		// cap is at least len of map
-		msgs := make([]*Dialog, 0, len(msgMap))
-		for _, m := range msgMap {
-			msgs = append(msgs, m)
+			msg.Messages = append(msg.Messages, msgid)
 		}
 
 		return msgs, nil
