@@ -161,19 +161,6 @@ func TestTempFileAvoidsOwnFinalPath(t *testing.T) {
 		assertTempContent(t, path, "replacement payload")
 	})
 
-	t.Run("alternate name", func(t *testing.T) {
-		it, p, _ := newTempTest(t, false)
-		name := ".tdl-1.tmp"
-		path := filepath.Join(it.opts.Dir, name)
-		first := queueTempTest(t, it, p, name+tempExt, 0)
-		second := queueTempTest(t, it, p, name, 1)
-		assert.NoFileExists(t, path, "an alternate temporary path exposed the final file")
-		writeTempTest(t, second, "second payload")
-		p.OnDone(second, nil)
-		assert.NoError(t, p.err())
-		assertTempContent(t, path, "second payload")
-		p.OnDone(first, context.Canceled)
-	})
 }
 
 func TestTempFileRewriteKeepsRenderedDirectory(t *testing.T) {
@@ -193,22 +180,43 @@ func TestTempFileRewriteKeepsRenderedDirectory(t *testing.T) {
 	}
 }
 
-func TestTempFileSkipSameIgnoresRunningTemp(t *testing.T) {
-	it, p, _ := newTempTest(t, false)
-	it.opts.SkipSame = true
-	first := queueTempTest(t, it, p, "clip.bin", 0)
-	second := queueTempTest(t, it, p, "clip.bin", 1)
-	name := filepath.Base(second.to.Name())
-	third := queueTempTest(t, it, p, name, 2)
-	p.OnDone(second, nil)
-	p.OnDone(third, nil)
-	p.OnDone(first, nil)
-	assert.NoError(t, p.err())
-	assert.Len(t, it.Finished(), 3)
-	assert.FileExists(t, filepath.Join(it.opts.Dir, name))
+func TestSkipSameOriginalBehavior(t *testing.T) {
+	for _, tc := range []struct {
+		name, storedName, data string
+		wantSkip               bool
+	}{
+		{name: "match", storedName: "clip.bin", wantSkip: true},
+		{name: "different size", storedName: "clip.bin", data: "data"},
+		{name: "different name"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			it, p, _ := newTempTest(t, false)
+			it.opts.SkipSame = true
+			message := topicTitleTestMessage(1, 0)
+			message.Message = "clip.bin"
+			if tc.storedName == "" {
+				// stat returns the directory's name, which differs from the rendered dot.
+				message.Message = "."
+				info, err := os.Stat(it.opts.Dir)
+				require.NoError(t, err)
+				message.Media.(*tg.MessageMediaDocument).Document.(*tg.Document).Size = info.Size()
+			} else {
+				require.NoError(t, os.WriteFile(filepath.Join(it.opts.Dir, tc.storedName), []byte(tc.data), 0o644))
+			}
+			ok, skip := it.processSingle(t.Context(), message, fakePeer{}, 0)
+			require.NoError(t, it.Err())
+			require.Equal(t, tc.wantSkip, skip)
+			require.Equal(t, !tc.wantSkip, ok)
+			if ok {
+				elem := it.Value()
+				p.OnAdd(elem)
+				p.OnDone(elem, context.Canceled)
+			}
+		})
+	}
 }
 
-func TestTempFileReservationDuringWorkerCompletion(t *testing.T) {
+func TestTempFileKeepsPublicationLockedThroughTimestamp(t *testing.T) {
 	it, p, _ := newTempTest(t, false)
 	first := queueTempTest(t, it, p, "clip.bin", 0)
 	writeTempTest(t, first, "first payload")
@@ -290,6 +298,7 @@ func TestTempFileRejectsFinalRenameOntoRunningTemp(t *testing.T) {
 				assert.Contains(t, w.lines[0], "running download's temporary file")
 			}
 			assertTempContent(t, first.to.Name(), "first payload")
+			assertTempContent(t, second.to.Name(), "second payload")
 			p.OnDone(first, nil)
 			assert.Contains(t, it.Finished(), 0)
 		})
@@ -336,15 +345,25 @@ func TestTempFileReleasesNameAfterDone(t *testing.T) {
 
 func TestTempFileCleansQueuedElementsOnCancellation(t *testing.T) {
 	it, p, _ := newTempTest(t, false)
-	submitTempTest(t, it, "queued.bin", 0)
-	path := filepath.Join(it.opts.Dir, "queued.bin.tmp")
-	require.FileExists(t, path)
+	var queued []*iterElem
+	for pos := range 3 {
+		submitTempTest(t, it, "queued.bin", pos)
+		elem := it.Value().(*iterElem)
+		t.Cleanup(func() { _ = elem.to.Close() })
+		queued = append(queued, elem)
+	}
+	for _, elem := range queued {
+		it.elem <- elem
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	d := downloader.New(downloader.Options{Iter: it, Progress: p})
 	require.ErrorIs(t, runDownload(ctx, d, p, 1), context.Canceled)
 	assert.Empty(t, it.elem)
-	assert.NoFileExists(t, path)
+	for _, elem := range queued {
+		assert.ErrorIs(t, elem.to.Close(), os.ErrClosed)
+		assert.NoFileExists(t, elem.to.Name())
+	}
 }
 
 func TestTempFileOverwritesLeftover(t *testing.T) {

@@ -341,8 +341,13 @@ func (i *iter) processSingle(ctx context.Context, message *tg.Message, from peer
 		return false, false
 	}
 
-	if i.opts.SkipSame && i.skipSame(toName.String(), item.Size) {
-		return false, true
+	if i.opts.SkipSame {
+		if stat, err := os.Stat(filepath.Join(i.opts.Dir, toName.String())); err == nil {
+			if fsutil.GetNameWithoutExt(toName.String()) == fsutil.GetNameWithoutExt(stat.Name()) &&
+				stat.Size() == item.Size {
+				return false, true
+			}
+		}
 	}
 
 	path := filepath.Join(i.opts.Dir, toName.String()+tempExt)
