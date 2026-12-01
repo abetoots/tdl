@@ -64,7 +64,8 @@ func TestBoltReadSnapshots(t *testing.T) {
 				}
 				writes <- nil
 			}()
-			for range 32 {
+			// copying after the read transaction can still pass this check.
+			for {
 				v, err := store.Get(ctx, key)
 				if assert.NoError(t, err) {
 					assert.True(t, bytes.Equal(v, a) || bytes.Equal(v, b), "read a partial value")
@@ -74,8 +75,14 @@ func TestBoltReadSnapshots(t *testing.T) {
 					v = snapshot[ns][key]
 					assert.True(t, bytes.Equal(v, a) || bytes.Equal(v, b), "migrated a partial value")
 				}
+				select {
+				case err := <-writes:
+					require.NoError(t, err)
+				default:
+					continue
+				}
+				break
 			}
-			require.NoError(t, <-writes)
 			require.Equal(t, a, value)
 			require.Equal(t, a, meta[ns][key])
 		})
