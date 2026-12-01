@@ -141,6 +141,12 @@ func Run(ctx context.Context, c *telegram.Client, kvd storage.Storage, opts Opti
 
 func runDownload(ctx context.Context, d *downloader.Downloader, p *progress, limit int) error {
 	err := d.Download(ctx, limit)
+	// grouped messages may still be queued when the iterator stops.
+	for len(p.it.elem) > 0 {
+		elem := p.it.Value().(*iterElem)
+		_ = elem.to.Close()
+		p.it.removeTemp(elem)
+	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		return ctxErr
 	}

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"text/template"
 	"time"
@@ -65,6 +66,8 @@ type iter struct {
 	delay   time.Duration
 
 	topicTitles map[int64]map[int]string
+	tempMu      sync.Mutex
+	temps       map[*iterElem]os.FileInfo
 
 	mu          *sync.Mutex
 	finished    map[int]struct{}
@@ -117,6 +120,7 @@ func newIter(pool dcpool.Pool, manager *peers.Manager, dialog [][]*tmessage.Dial
 		delay:   delay,
 
 		topicTitles: make(map[int64]map[int]string),
+		temps:       make(map[*iterElem]os.FileInfo),
 
 		mu:          &sync.Mutex{},
 		finished:    make(map[int]struct{}),
@@ -337,17 +341,11 @@ func (i *iter) processSingle(ctx context.Context, message *tg.Message, from peer
 		return false, false
 	}
 
-	if i.opts.SkipSame {
-		if stat, err := os.Stat(filepath.Join(i.opts.Dir, toName.String())); err == nil {
-			if fsutil.GetNameWithoutExt(toName.String()) == fsutil.GetNameWithoutExt(stat.Name()) &&
-				stat.Size() == item.Size {
-				return false, true
-			}
-		}
+	if i.opts.SkipSame && i.skipSame(toName.String(), item.Size) {
+		return false, true
 	}
 
-	filename := fmt.Sprintf("%s%s", toName.String(), tempExt)
-	path := filepath.Join(i.opts.Dir, filename)
+	path := filepath.Join(i.opts.Dir, toName.String()+tempExt)
 
 	// #113. If path contains dirs, create it. So now we support nested dirs.
 	if err = os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
@@ -355,24 +353,24 @@ func (i *iter) processSingle(ctx context.Context, message *tg.Message, from peer
 		return false, false
 	}
 
-	to, err := os.Create(path)
-	if err != nil {
-		i.err = errors.Wrap(err, "create file")
-		return false, false
-	}
-
-	i.elem <- &iterElem{
-		id:         int(i.counter.Inc()),
+	elem := &iterElem{
 		logicalPos: logicalPos,
 
 		from:    from,
 		fromMsg: message,
 		file:    item,
 
-		to: to,
+		// keep an empty rendered basename for extension rewriting.
+		finalPath: strings.TrimSuffix(path, tempExt),
 
 		opts: i.opts,
 	}
+	if err := i.openTemp(elem, path); err != nil {
+		i.err = errors.Wrap(err, "create file")
+		return false, false
+	}
+	elem.id = int(i.counter.Inc())
+	i.elem <- elem
 
 	return true, false
 }

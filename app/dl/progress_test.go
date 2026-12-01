@@ -75,6 +75,7 @@ func newProgressTestElem(t *testing.T, dir, name string) *iterElem {
 		id:         1,
 		logicalPos: 7,
 		to:         to,
+		finalPath:  filepath.Join(dir, name),
 		file:       &tmedia.Media{Name: name, Size: 1 << 20},
 		fromMsg:    &tg.Message{ID: 1},
 		from:       fakePeer{},

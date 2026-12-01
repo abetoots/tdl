@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -101,7 +100,7 @@ func (p *progress) OnDone(elem downloader.Elem, err error) {
 		default:
 			p.fail(t, elem, errors.Wrap(err, "progress"))
 		}
-		_ = os.Remove(e.to.Name()) // just try to remove temp file, ignore error
+		p.it.removeTemp(e)
 		return
 	}
 
@@ -128,7 +127,9 @@ func (p *progress) err() error {
 }
 
 func (p *progress) donePost(elem *iterElem) error {
-	newfile := strings.TrimSuffix(filepath.Base(elem.to.Name()), tempExt)
+	p.it.tempMu.Lock()
+	defer p.it.tempMu.Unlock()
+	defer delete(p.it.temps, elem)
 
 	if p.opts.RewriteExt {
 		mime, err := mimetype.DetectFile(elem.to.Name())
@@ -136,20 +137,30 @@ func (p *progress) donePost(elem *iterElem) error {
 			return errors.Wrap(err, "detect mime")
 		}
 		ext := mime.Extension()
-		if ext != "" && (filepath.Ext(newfile) != ext) {
-			newfile = fsutil.GetNameWithoutExt(newfile) + ext
+		if ext != "" && filepath.Ext(elem.finalPath) != ext {
+			dir, name := filepath.Split(elem.finalPath)
+			elem.finalPath = filepath.Join(dir, fsutil.GetNameWithoutExt(name)+ext)
 		}
 	}
 
-	newpath := filepath.Join(filepath.Dir(elem.to.Name()), newfile)
-	if err := os.Rename(elem.to.Name(), newpath); err != nil {
+	finalPath := filepath.Clean(elem.finalPath)
+	dest, err := os.Stat(finalPath)
+	if err == nil {
+		if p.it.runningTemp(dest, elem) {
+			return errors.Errorf("destination %q is a running download's temporary file", finalPath)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return errors.Wrap(err, "check destination")
+	}
+
+	if err := os.Rename(elem.to.Name(), finalPath); err != nil {
 		return errors.Wrap(err, "rename file")
 	}
 
 	// keep the renamed file complete even if its timestamp cannot be set
 	if elem.file.Date > 0 {
 		fileTime := time.Unix(elem.file.Date, 0)
-		if err := chtimes(newpath, fileTime, fileTime); err != nil {
+		if err := chtimes(finalPath, fileTime, fileTime); err != nil {
 			p.pw.Log(color.YellowString("%s: set file time: %s", p.elemString(elem), err))
 		}
 	}
@@ -172,5 +183,5 @@ func (p *progress) elemString(elem downloader.Elem) string {
 		e.from.VisibleName(),
 		e.from.ID(),
 		e.fromMsg.ID,
-		strings.TrimSuffix(e.to.Name(), tempExt))
+		e.finalPath)
 }
