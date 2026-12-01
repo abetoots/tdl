@@ -50,6 +50,18 @@ jobs:
         run: go build
       - name: Unit Test
         run: go test -race -timeout 5m -v $(go list ./... ./core/... ./extension/... | grep -vE '/test(/|$)') # skip e2e test
+  unit-test-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+      - name: Setup Golang env
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Unit Test
+        run: go test ./app/dl/... ./pkg/kv/... ./pkg/tmessage/...
   e2e-test:
     runs-on: ubuntu-22.04
     if: false # skip e2e test for now, since it is not stable
