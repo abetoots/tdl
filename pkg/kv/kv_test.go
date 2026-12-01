@@ -1,6 +1,7 @@
 package kv
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"path/filepath"
@@ -8,7 +9,78 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.etcd.io/bbolt"
+
+	"github.com/iyear/tdl/core/storage"
 )
+
+func TestBoltReadSnapshots(t *testing.T) {
+	for _, driver := range []Driver{DriverBolt, DriverLegacy} {
+		t.Run(driver.String(), func(t *testing.T) {
+			const ns, key = "test", "key"
+			db, err := New(driver, map[string]any{"path": filepath.Join(t.TempDir(), "data")})
+			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, db.Close()) })
+			store, err := db.Open(ns)
+			require.NoError(t, err)
+			ctx := context.Background()
+			a := bytes.Repeat([]byte{'a'}, 2048)
+			b := bytes.Repeat([]byte{'b'}, 2048)
+			require.NoError(t, store.Set(ctx, key, a))
+			require.NoError(t, store.Set(ctx, "empty", []byte{}))
+
+			empty, err := store.Get(ctx, "empty")
+			require.NoError(t, err)
+			require.Equal(t, []byte{}, empty)
+			_, err = store.Get(ctx, "missing")
+			require.ErrorIs(t, err, storage.ErrNotFound)
+
+			value, err := store.Get(ctx, key)
+			require.NoError(t, err)
+			meta, err := db.MigrateTo()
+			require.NoError(t, err)
+			require.Equal(t, []byte{}, meta[ns]["empty"])
+			require.Equal(t, a, value)
+			require.Equal(t, a, meta[ns][key])
+			var copied bool
+			require.NoError(t, store.(*legacyKV).db.View(func(tx *bbolt.Tx) error {
+				mapped := tx.Bucket([]byte(ns)).Get([]byte(key))
+				getCopied := assert.False(t, &mapped[0] == &value[0], "Get aliases bbolt memory")
+				migrationCopied := assert.False(t, &mapped[0] == &meta[ns][key][0], "MigrateTo aliases bbolt memory")
+				copied = getCopied && migrationCopied
+				return nil
+			}))
+			if !copied {
+				return // avoid reading an invalid slice while writes reuse pages
+			}
+
+			writes := make(chan error, 1)
+			go func() {
+				for n := 0; n < 32; n++ {
+					if err := store.Set(ctx, key, [][]byte{b, a}[n%2]); err != nil {
+						writes <- err
+						return
+					}
+				}
+				writes <- nil
+			}()
+			for range 32 {
+				v, err := store.Get(ctx, key)
+				if assert.NoError(t, err) {
+					assert.True(t, bytes.Equal(v, a) || bytes.Equal(v, b), "read a partial value")
+				}
+				snapshot, err := db.MigrateTo()
+				if assert.NoError(t, err) {
+					v = snapshot[ns][key]
+					assert.True(t, bytes.Equal(v, a) || bytes.Equal(v, b), "migrated a partial value")
+				}
+			}
+			require.NoError(t, <-writes)
+			require.Equal(t, a, value)
+			require.Equal(t, a, meta[ns][key])
+		})
+	}
+}
 
 func forEachStorage(t *testing.T, fn func(e Storage, t *testing.T)) {
 	storages := map[Driver]map[string]any{
