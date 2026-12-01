@@ -162,7 +162,7 @@ tdl dl -f group.json \
 
 请将 `CHAT` 替换为群组的用户名或 ID。这会创建 `5 Releases`、`1 General` 这样的文件夹。没有话题的聊天中的文件会放进 `0`。两个字段的说明请参考 [模板指南](/zh/guide/template)。
 
-如果只想下载部分话题，请用 `--topic` 逐个导出，再把所有文件交给同一次下载。`tdl chat ls` 会列出每个群组的话题 ID。没有媒体的话题请不要加入：目前，没有任何消息的导出文件会让下载在处理它之后的文件之前就结束。
+如果只想下载部分话题，请用 `--topic` 逐个导出，再把所有文件交给同一次下载。`tdl chat ls` 会列出每个群组的话题 ID。
 
 {{< command >}}
 tdl chat export -c CHAT --topic 5 -o topic-5.json
