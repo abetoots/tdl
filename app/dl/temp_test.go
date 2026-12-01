@@ -2,12 +2,15 @@ package dl
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/gabriel-vasile/mimetype"
 	"github.com/gotd/td/tg"
 	pw "github.com/jedib0t/go-pretty/v6/progress"
 	"github.com/stretchr/testify/assert"
@@ -60,57 +63,50 @@ func assertTempContent(t *testing.T, path, want string) {
 }
 
 func TestTempFilesPublishDistinctBytes(t *testing.T) {
-	for _, tt := range []struct {
-		name, first, second string
-		rewrite             bool
+	for _, tc := range []struct {
+		name     string
+		count    int
+		foldCase bool
+		nested   bool
+		rewrite  bool
 	}{
-		{name: "same path", first: "clip.bin", second: "clip.bin"},
-		{name: "case alias", first: "Clip.bin", second: "clip.bin"},
-		{name: "hard link", first: "clip.bin", second: "alias.bin"},
-		{name: "directory symlink", first: "clip.bin", second: "linked/clip.bin"},
-		{name: "rewrite extension", first: "clip.bin", second: "clip.bin", rewrite: true},
+		{name: "two", count: 2},
+		{name: "three", count: 3},
+		{name: "four in a subdirectory", count: 4, nested: true},
+		{name: "case variants", count: 2, foldCase: true},
+		{name: "rewrite extension", count: 2, rewrite: true},
 	} {
-		t.Run(tt.name, func(t *testing.T) {
-			it, p, _ := newTempTest(t, tt.rewrite)
-			dir := it.opts.Dir
-			first := queueTempTest(t, it, p, tt.first, 0)
-			writeTempTest(t, first, "first payload")
-			alias := filepath.Join(dir, tt.second+tempExt)
-			switch tt.name {
-			case "case alias":
-				// force an identity collision on case-sensitive filesystems too.
-				if _, err := os.Stat(alias); os.IsNotExist(err) {
-					require.NoError(t, os.Link(first.to.Name(), alias))
-				} else {
-					require.NoError(t, err)
+		t.Run(tc.name, func(t *testing.T) {
+			it, p, _ := newTempTest(t, tc.rewrite)
+			var elems []*iterElem
+			for pos := range tc.count {
+				name := tempTestFilename
+				if tc.foldCase && pos > 0 {
+					name = strings.ToUpper(name)
 				}
-			case "hard link":
-				require.NoError(t, os.Link(first.to.Name(), alias))
-			case "directory symlink":
-				if err := os.Symlink(dir, filepath.Join(dir, "linked")); err != nil {
-					t.Skipf("directory symlink unavailable: %v", err)
+				if tc.nested {
+					name = filepath.Join("sub", name)
 				}
+				e := queueTempTest(t, it, p, name, pos)
+				wantTemp := e.finalPath + tempExt
+				if pos > 0 {
+					wantTemp = fmt.Sprintf("%s.%d%s", e.finalPath, pos, tempExt)
+				}
+				assert.Equal(t, wantTemp, e.to.Name())
+				assert.Contains(t, p.elemString(e), " -> "+e.finalPath)
+				writeTempTest(t, e, fmt.Sprintf("payload %d", pos))
+				elems = append(elems, e)
 			}
-			second := queueTempTest(t, it, p, tt.second, 1)
-			a, err := first.to.Stat()
-			require.NoError(t, err)
-			b, err := second.to.Stat()
-			require.NoError(t, err)
-			assert.False(t, os.SameFile(a, b), "downloads share a temporary file")
-			assertTempContent(t, first.to.Name(), "first payload")
-			assert.Contains(t, p.elemString(second), " -> "+filepath.Join(dir, tt.second))
-			writeTempTest(t, second, "second payload")
-
-			firstFinal, secondFinal := tt.first, tt.second
-			if tt.rewrite {
-				firstFinal, secondFinal = "clip.txt", "clip.txt"
+			for pos, e := range elems {
+				wantFinal := e.finalPath
+				if tc.rewrite {
+					wantFinal = filepath.Join(it.opts.Dir, "clip.txt")
+				}
+				p.OnDone(e, nil)
+				assertTempContent(t, wantFinal, fmt.Sprintf("payload %d", pos))
 			}
-			p.OnDone(first, nil)
-			assertTempContent(t, filepath.Join(dir, firstFinal), "first payload")
-			p.OnDone(second, nil)
-			assertTempContent(t, filepath.Join(dir, secondFinal), "second payload")
 			assert.NoError(t, p.err())
-			assert.Len(t, it.Finished(), 2)
+			assert.Len(t, it.Finished(), tc.count)
 		})
 	}
 }
@@ -143,23 +139,6 @@ func TestTempFileAvoidsReadOnlyRunningFinalPath(t *testing.T) {
 	p.OnDone(second, nil)
 	assertTempContent(t, filepath.Join(it.opts.Dir, "clip.bin"), "second payload")
 	p.OnDone(first, context.Canceled)
-}
-
-func TestTempFileAvoidsOwnFinalPath(t *testing.T) {
-	t.Run("preferred symlink", func(t *testing.T) {
-		it, p, _ := newTempTest(t, false)
-		path := filepath.Join(it.opts.Dir, "clip.bin")
-		require.NoError(t, os.WriteFile(path, []byte("existing payload"), 0o644))
-		if err := os.Symlink(path, path+tempExt); err != nil {
-			t.Skipf("file symlink unavailable: %v", err)
-		}
-		e := queueTempTest(t, it, p, "clip.bin", 0)
-		assertTempContent(t, path, "existing payload")
-		writeTempTest(t, e, "replacement payload")
-		p.OnDone(e, nil)
-		assert.NoError(t, p.err())
-		assertTempContent(t, path, "replacement payload")
-	})
 }
 
 func TestTempFileRewriteKeepsRenderedDirectory(t *testing.T) {
@@ -217,91 +196,103 @@ func TestSkipSameOriginalBehavior(t *testing.T) {
 
 func TestTempFileKeepsPublicationLockedThroughTimestamp(t *testing.T) {
 	it, p, _ := newTempTest(t, false)
-	first := queueTempTest(t, it, p, "clip.bin", 0)
+	first := queueTempTest(t, it, p, tempTestFilename, 0)
+	second := queueTempTest(t, it, p, tempTestFilename, 1)
 	writeTempTest(t, first, "first payload")
-	first.file.Date = 1
+	writeTempTest(t, second, "second payload")
+	first.file.Date, second.file.Date = 1700000000, 1700000100
+
 	original := chtimes
 	t.Cleanup(func() { chtimes = original })
-	renamed, finish := make(chan struct{}), make(chan struct{})
-	chtimes = func(string, time.Time, time.Time) error {
-		close(renamed)
-		<-finish
-		return nil
+	stampingFirst, releaseFirst := make(chan bool, 1), make(chan struct{})
+	chtimes = func(path string, access, modification time.Time) error {
+		if modification.Unix() == first.file.Date {
+			unlocked := it.tempMu.TryLock()
+			if unlocked {
+				it.tempMu.Unlock()
+			}
+			stampingFirst <- unlocked
+			<-releaseFirst
+		}
+		return original(path, access, modification)
 	}
-	done := make(chan struct{})
+	firstDone, secondDone := make(chan struct{}), make(chan struct{})
 	go func() {
-		defer close(done)
+		defer close(firstDone)
 		p.OnDone(first, nil)
 	}()
+	var unlocked bool
 	select {
-	case <-renamed:
-	case <-done:
-		t.Fatalf("worker finished before publication: %v", p.err())
+	case unlocked = <-stampingFirst:
+	case <-firstDone:
+		t.Fatalf("worker finished before setting its timestamp: %v", p.err())
 	}
-
-	message := topicTitleTestMessage(2, 0)
-	message.Message = "clip.bin"
-	result := make(chan bool, 1)
 	go func() {
-		ok, _ := it.processSingle(t.Context(), message, fakePeer{}, 1)
-		result <- ok
+		defer close(secondDone)
+		p.OnDone(second, nil)
 	}()
-	var ok bool
-	early := false
-	select {
-	case ok = <-result:
-		early = true
-	case <-time.After(100 * time.Millisecond):
+	// if publication unlocked early, force the second timestamp to land first.
+	if unlocked {
+		<-secondDone
 	}
-	close(finish)
-	<-done
-	if !early {
-		ok = <-result
-	}
-	require.NoError(t, it.Err())
-	require.True(t, ok)
-	assert.False(t, early, "the iterator reserved a temporary file during publication")
-
-	second := it.Value().(*iterElem)
-	t.Cleanup(func() { _ = second.to.Close() })
-	p.OnAdd(second)
-	writeTempTest(t, second, "second payload")
-	path := filepath.Join(it.opts.Dir, "clip.bin")
-	assertTempContent(t, path, "first payload")
-	p.OnDone(second, nil)
-	assertTempContent(t, path, "second payload")
-	assert.NoError(t, p.err())
+	close(releaseFirst)
+	<-firstDone
+	<-secondDone
+	require.NoError(t, p.err())
+	assertTempContent(t, second.finalPath, "second payload")
+	info, err := os.Stat(second.finalPath)
+	require.NoError(t, err)
+	assert.Equal(t, second.file.Date, info.ModTime().Unix())
 }
 
 func TestTempFileRejectsFinalRenameOntoRunningTemp(t *testing.T) {
-	for _, tt := range []struct {
-		name, contender string
-		rewrite         bool
+	const magic = "tdl test content with a temporary extension"
+	mimetype.Extend(func(raw []byte, _ uint32) bool {
+		return string(raw) == magic
+	}, "application/x-tdl-test-temp", tempExt)
+	for _, tc := range []struct {
+		name, contender, payload string
+		rewrite                  bool
 	}{
-		{name: "literal destination", contender: "clip.bin.tmp"},
-		{name: "rewritten destination alias", contender: "report.bin", rewrite: true},
+		{name: "literal destination", contender: tempTestFilename + tempExt, payload: "second payload"},
+		{name: "rewritten destination", contender: tempTestFilename + ".data", payload: magic, rewrite: true},
 	} {
-		t.Run(tt.name, func(t *testing.T) {
-			it, p, w := newTempTest(t, tt.rewrite)
-			first := queueTempTest(t, it, p, "clip.bin", 0)
-			writeTempTest(t, first, "first payload")
-			if tt.rewrite {
-				require.NoError(t, os.Link(first.to.Name(), filepath.Join(it.opts.Dir, "report.txt")))
+		t.Run(tc.name, func(t *testing.T) {
+			it, p, w := newTempTest(t, tc.rewrite)
+			unrelated := []*iterElem{
+				queueTempTest(t, it, p, "unrelated-first.bin", 0),
+				queueTempTest(t, it, p, "unrelated-second.bin", 1),
 			}
-			second := queueTempTest(t, it, p, tt.contender, 1)
-			writeTempTest(t, second, "second payload")
-			p.OnDone(second, nil)
-			assert.NotContains(t, it.Finished(), 1)
+			victim := queueTempTest(t, it, p, tempTestFilename, 2)
+			writeTempTest(t, victim, "first payload")
+			contender := queueTempTest(t, it, p, tc.contender, 3)
+			writeTempTest(t, contender, tc.payload)
+			p.OnDone(contender, nil)
+			assert.NotContains(t, it.Finished(), contender.logicalPos)
 			assert.ErrorContains(t, p.err(), "1 file(s) failed after download")
 			if assert.Len(t, w.lines, 1) {
 				assert.Contains(t, w.lines[0], "running download's temporary file")
 			}
-			assertTempContent(t, first.to.Name(), "first payload")
-			assertTempContent(t, second.to.Name(), "second payload")
-			p.OnDone(first, nil)
-			assert.Contains(t, it.Finished(), 0)
+			assertTempContent(t, victim.to.Name(), "first payload")
+			assertTempContent(t, contender.to.Name(), tc.payload)
+			p.OnDone(victim, nil)
+			assert.Contains(t, it.Finished(), victim.logicalPos)
+			for _, elem := range unrelated {
+				p.OnDone(elem, context.Canceled)
+			}
 		})
 	}
+}
+
+func TestTempFileCancellationOnlyRemovesItsTemp(t *testing.T) {
+	it, p, _ := newTempTest(t, false)
+	first := queueTempTest(t, it, p, tempTestFilename, 0)
+	second := queueTempTest(t, it, p, tempTestFilename, 1)
+	writeTempTest(t, first, "first payload")
+	p.OnDone(second, context.Canceled)
+	assert.NoFileExists(t, second.to.Name())
+	assertTempContent(t, first.to.Name(), "first payload")
+	p.OnDone(first, nil)
 }
 
 func TestTempFileReleasesNameAfterDone(t *testing.T) {

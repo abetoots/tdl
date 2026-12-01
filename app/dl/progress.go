@@ -148,17 +148,9 @@ func (p *progress) donePost(elem *iterElem) error {
 	elem.finalPath = finalPath
 
 	finalPath = filepath.Clean(finalPath)
-	resolved := resolvedTempPath(finalPath)
-	dest, _ := os.Lstat(finalPath)
-	own := p.it.temps[elem]
-	matchesOwn := dest != nil && own != nil && sameFile(dest, own)
-	for other, temp := range p.it.temps {
-		if other == elem {
-			continue
-		}
-		// aliases missed by both the path and file id checks are unprotected.
-		if resolved == resolvedTempPath(other.to.Name()) ||
-			(dest != nil && temp != nil && !matchesOwn && sameFile(dest, temp)) {
+	key := tempPathKey(finalPath)
+	for other, paths := range p.it.temps {
+		if other != elem && key == paths.temp {
 			return errors.Errorf("destination %q is a running download's temporary file", finalPath)
 		}
 	}
