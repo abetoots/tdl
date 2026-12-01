@@ -2,7 +2,7 @@
 
 Tracking: #11
 
-Status: draft, awaiting the owner's approval
+Status: approved by the owner, 2026-12-01
 
 Decisions marked **(owner)** were settled with the owner on 2026-12-01. Decisions marked **(call)** are the author's and open to correction.
 
