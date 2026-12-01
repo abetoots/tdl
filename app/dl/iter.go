@@ -67,7 +67,7 @@ type iter struct {
 
 	topicTitles map[int64]map[int]string
 	tempMu      sync.Mutex
-	temps       map[*iterElem]os.FileInfo
+	temps       map[*iterElem]tempPaths
 
 	mu          *sync.Mutex
 	finished    map[int]struct{}
@@ -120,7 +120,7 @@ func newIter(pool dcpool.Pool, manager *peers.Manager, dialog [][]*tmessage.Dial
 		delay:   delay,
 
 		topicTitles: make(map[int64]map[int]string),
-		temps:       make(map[*iterElem]os.FileInfo),
+		temps:       make(map[*iterElem]tempPaths),
 
 		mu:          &sync.Mutex{},
 		finished:    make(map[int]struct{}),
