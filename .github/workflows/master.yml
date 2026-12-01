@@ -61,7 +61,7 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Unit Test
-        run: go test -v ./app/dl/... ./pkg/kv/... ./pkg/tmessage/...
+        run: go test -v -timeout 5m ./app/dl/... ./pkg/kv/... ./pkg/tmessage/...
   e2e-test:
     runs-on: ubuntu-22.04
     if: false # skip e2e test for now, since it is not stable
