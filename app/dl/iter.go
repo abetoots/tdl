@@ -486,8 +486,12 @@ func flatDialogs(dialogs [][]*tmessage.Dialog) []*tmessage.Dialog {
 
 func sortDialogs(dialogs []*tmessage.Dialog, desc bool) {
 	sort.Slice(dialogs, func(i, j int) bool {
-		return tutil.GetInputPeerID(dialogs[i].Peer) <
-			tutil.GetInputPeerID(dialogs[j].Peer) // increasing order
+		a, b := dialogs[i].Peer, dialogs[j].Peer
+		idA, idB := tutil.GetInputPeerID(a), tutil.GetInputPeerID(b)
+		if idA != idB {
+			return idA < idB
+		}
+		return a.TypeID() < b.TypeID()
 	})
 
 	for _, m := range dialogs {
