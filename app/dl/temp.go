@@ -60,7 +60,7 @@ func (i *iter) openPreferredTemp(elem *iterElem, path string) (*os.File, os.File
 			return nil, nil, nil
 		}
 		existing, err = os.Stat(path)
-		if err != nil && !(isLink && errors.Is(err, os.ErrNotExist)) {
+		if err != nil && (!isLink || !errors.Is(err, os.ErrNotExist)) {
 			return nil, nil, nil
 		}
 	}

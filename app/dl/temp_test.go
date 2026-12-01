@@ -160,7 +160,6 @@ func TestTempFileAvoidsOwnFinalPath(t *testing.T) {
 		assert.NoError(t, p.err())
 		assertTempContent(t, path, "replacement payload")
 	})
-
 }
 
 func TestTempFileRewriteKeepsRenderedDirectory(t *testing.T) {
