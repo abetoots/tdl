@@ -147,7 +147,6 @@ func (p *progress) donePost(elem *iterElem) error {
 	}
 	elem.finalPath = finalPath
 
-	finalPath = filepath.Clean(finalPath)
 	key := tempPathKey(finalPath)
 	for other, paths := range p.it.temps {
 		if other != elem && key == paths.temp {

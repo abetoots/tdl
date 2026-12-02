@@ -163,7 +163,7 @@ func TestTempFileCleansPathBeforeComparing(t *testing.T) {
 	sep := string(os.PathSeparator)
 	unclean := it.opts.Dir + sep + "sub" + sep + ".." + sep + tempTestFilename
 	second := &iterElem{finalPath: unclean}
-	require.NoError(t, it.openTemp(second, unclean+tempExt))
+	require.NoError(t, it.openTemp(second))
 	t.Cleanup(func() { _ = second.to.Close() })
 	assert.Equal(t, first.finalPath+".1"+tempExt, filepath.Clean(second.to.Name()))
 	assertTempContent(t, first.to.Name(), "first payload")

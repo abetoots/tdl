@@ -354,6 +354,7 @@ func TestTempFileCleansQueuedElementsOnCancellation(t *testing.T) {
 		assert.ErrorIs(t, elem.to.Close(), os.ErrClosed)
 		assert.NoFileExists(t, elem.to.Name())
 	}
+	assert.Empty(t, it.temps)
 }
 
 func TestTempFileOverwritesLeftover(t *testing.T) {
