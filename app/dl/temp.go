@@ -15,12 +15,12 @@ func tempPathKey(path string) string {
 	return strings.ToLower(filepath.Clean(path))
 }
 
-func (i *iter) openTemp(elem *iterElem, preferred string) error {
+func (i *iter) openTemp(elem *iterElem) error {
 	i.tempMu.Lock()
 	defer i.tempMu.Unlock()
 
 	for n := 0; ; n++ {
-		path := preferred
+		path := elem.finalPath + tempExt
 		if n > 0 {
 			path = fmt.Sprintf("%s.%d%s", elem.finalPath, n, tempExt)
 		}
@@ -51,6 +51,7 @@ func (i *iter) removeTemp(elem *iterElem) {
 	i.tempMu.Lock()
 	defer i.tempMu.Unlock()
 
+	// remove the file before releasing its name, so a new download can't take the name first
 	_ = os.Remove(elem.to.Name())
 	delete(i.temps, elem)
 }

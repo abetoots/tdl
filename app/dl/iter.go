@@ -370,7 +370,7 @@ func (i *iter) processSingle(ctx context.Context, message *tg.Message, from peer
 
 		opts: i.opts,
 	}
-	if err := i.openTemp(elem, path); err != nil {
+	if err := i.openTemp(elem); err != nil {
 		i.err = errors.Wrap(err, "create file")
 		return false, false
 	}
