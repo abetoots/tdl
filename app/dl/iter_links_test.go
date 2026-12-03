@@ -25,6 +25,9 @@ func TestSortDialogsBreaksPeerTypeTies(t *testing.T) {
 	ties := []*tmessage.Dialog{user, other}
 	sortDialogs(ties, false)
 	assert.Equal(t, []*tmessage.Dialog{user, other}, ties)
+	reversed := []*tmessage.Dialog{other, user}
+	sortDialogs(reversed, false)
+	assert.Equal(t, []*tmessage.Dialog{other, user}, reversed)
 }
 
 func TestFingerprintWithRepeatedPeerIDs(t *testing.T) {
