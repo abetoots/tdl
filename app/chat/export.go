@@ -35,6 +35,7 @@ type ExportOptions struct {
 	Chat        string
 	Thread      int // topic id in forum, message id in group
 	Input       []int
+	After       []string
 	Output      string
 	Filter      string
 	OnlyMedia   bool
@@ -100,6 +101,14 @@ func Export(ctx context.Context, c *telegram.Client, kvd storage.Storage, opts E
 		}
 	}
 
+	afterID := 0
+	if len(opts.After) > 0 {
+		afterID, err = exportCutoff(ctx, opts.Output, opts.After, id)
+		if err != nil {
+			return err
+		}
+	}
+
 	color.Yellow("WARN: Export only generates minimal JSON for tdl download, not for backup.")
 	color.Cyan("Occasional suspensions are due to Telegram rate limitations, please wait a moment.")
 	fmt.Println()
@@ -127,6 +136,9 @@ func Export(ctx context.Context, c *telegram.Client, kvd storage.Storage, opts E
 			tracker.MarkAsDone()
 		}
 		<-rendered
+		if rerr == nil && afterID > 0 && tracker.Value() == 0 {
+			fmt.Println("No new messages to export.")
+		}
 	}()
 
 	var q messages.Query
@@ -154,6 +166,9 @@ func Export(ctx context.Context, c *telegram.Client, kvd storage.Storage, opts E
 		for msg, err := range exportHistory(ctx, q, opts) {
 			if err != nil {
 				return err
+			}
+			if afterID > 0 && msg.GetID() <= afterID {
+				break loop
 			}
 			switch opts.Type {
 			case ExportTypeTime:
@@ -228,7 +243,7 @@ func writeExport(ctx context.Context, output string, write func(*os.File) error)
 		return err
 	}
 
-	path, flags, mode := output, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, os.FileMode(0666)
+	path, flags, mode := output, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, os.FileMode(0o666)
 	if info == nil || info.Mode().IsRegular() {
 		// an exclusive open keeps other files and in-flight exports safe.
 		path, flags = output+".tmp", os.O_WRONLY|os.O_CREATE|os.O_EXCL

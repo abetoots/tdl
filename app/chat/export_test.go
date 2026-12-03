@@ -38,7 +38,10 @@ func (s exportTestStorage) Delete(_ context.Context, key string) error {
 	return nil
 }
 
-const exportTestJSON = `{"id":42,"messages":[{"id":7,"type":"message","file":"","date":100,"text":"hello"}]}`
+const (
+	exportTestJSON = `{"id":42,"messages":[{"id":7,"type":"message","file":"","date":100,"text":"hello"}]}`
+	windowsGOOS    = "windows"
+)
 
 func exportTestClient(query telegram.InvokeFunc) *telegram.Client {
 	return telegram.NewClient(1, "test", telegram.Options{
@@ -79,7 +82,7 @@ func TestExportOutput(t *testing.T) {
 			defer cancel()
 			path := filepath.Join(t.TempDir(), "export.json")
 			if tc.existing {
-				require.NoError(t, os.WriteFile(path, []byte(original), 0600))
+				require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
 			}
 			c := exportTestClient(func(_ context.Context, input bin.Encoder, output bin.Decoder) error {
 				req := input.(*tg.MessagesGetHistoryRequest)
@@ -140,7 +143,7 @@ func TestWriteExportFailure(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "export.json")
 			const original = "previous export"
 			if existing {
-				require.NoError(t, os.WriteFile(path, []byte(original), 0600))
+				require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
 			}
 			err := writeExport(t.Context(), path, func(f *os.File) error {
 				_, err := f.WriteString(exportTestJSON)
@@ -163,15 +166,15 @@ func TestWriteExportFailure(t *testing.T) {
 		err := writeExport(t.Context(), path, func(f *os.File) error {
 			_, err := f.WriteString(exportTestJSON)
 			require.NoError(t, err)
-			if runtime.GOOS == "windows" {
+			if runtime.GOOS == windowsGOOS {
 				// windows doesn't let the test move an open file.
 				t.Skip("requires moving an open file")
 			}
 			if f.Name() == path {
 				require.NoError(t, os.Rename(path, path+".partial"))
 			}
-			require.NoError(t, os.Mkdir(path, 0700))
-			return os.WriteFile(filepath.Join(path, "sentinel"), []byte("keep me"), 0600)
+			require.NoError(t, os.Mkdir(path, 0o700))
+			return os.WriteFile(filepath.Join(path, "sentinel"), []byte("keep me"), 0o600)
 		})
 		require.Error(t, err)
 		require.NoFileExists(t, path+".tmp")
@@ -183,7 +186,7 @@ func TestWriteExportFailure(t *testing.T) {
 }
 
 func TestWriteExportNonRegular(t *testing.T) {
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == windowsGOOS {
 		t.Skip("requires /dev/null")
 	}
 	path := filepath.Join(t.TempDir(), "discard.json")
