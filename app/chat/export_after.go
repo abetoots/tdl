@@ -101,7 +101,7 @@ func readExportMessageID(d *jx.Decoder) (int, error) {
 		return 0, d.Skip()
 	}
 	var id int
-	var idErr error
+	idErr := errors.New("missing")
 	var typ string
 	err := d.Obj(func(d *jx.Decoder, key string) error {
 		switch {
@@ -114,7 +114,9 @@ func readExportMessageID(d *jx.Decoder) (int, error) {
 			if err != nil {
 				return err
 			}
-			id, idErr = strconv.Atoi(number.String())
+			// telegram message ids are 32-bit
+			value, err := strconv.ParseInt(number.String(), 10, 32)
+			id, idErr = int(value), err
 			return nil
 		case key == "type" && d.Next() == jx.String:
 			var err error

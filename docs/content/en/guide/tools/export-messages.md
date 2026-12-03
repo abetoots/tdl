@@ -60,7 +60,7 @@ tdl chat export -c CHAT --after old.json -o new.json
 tdl dl -f new.json
 {{< /command >}}
 
-For later rounds, repeat `--after` for each list, for example `--after old.json --after new.json`, and choose a fresh output path. The export includes only messages above the highest message ID across those lists. Changing `--topic`, `--reply`, `-f`, or the range between rounds can leave messages below the next cutoff missing from every list.
+For later rounds, repeat `--after` for each list, for example `--after old.json --after new.json`, and choose a fresh output path. The export includes only messages above the highest message ID across those lists. Changing `--topic`, `--reply`, `-f`, `--all`, or the range between rounds can leave messages below the next cutoff missing from every list.
 
 Older versions could leave valid JSON with missing messages after an interruption. These lists have no marker that tdl can recognize. Using one with `--after` skips any older messages missing from it.
 
