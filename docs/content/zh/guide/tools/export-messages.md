@@ -52,15 +52,17 @@ tdl chat export -c CHAT -o /path/to/output.json
 ## 从现有列表之后导出
 
 使用 tdl 或 Telegram Desktop 已导出的 JSON 列表，仅下载同一聊天中的较新消息。
+在 Telegram Desktop 中，打开该聊天，选择**导出聊天记录**（Export chat history），并选用 JSON 格式。
+私聊和普通群组的消息 ID 按账号分配，因此请使用同一账号导出的列表。频道和超级群组的消息 ID 在各账号之间一致。
 
 {{< command >}}
 tdl chat export -c CHAT --after old.json -o new.json
 tdl dl -f new.json
 {{< /command >}}
 
-后续导出时，可以为每份列表重复指定 `--after`，例如 `--after old.json --after new.json`，并选择新的输出路径。导出只包含消息 ID 大于这些列表中最大消息 ID 的消息。继续使用相同的 `--topic` 和 `-f` 参数，以沿用原来的话题和过滤条件。
+后续导出时，可以为每份列表重复指定 `--after`，例如 `--after old.json --after new.json`，并选择新的输出路径。导出只包含消息 ID 大于这些列表中最大消息 ID 的消息。两轮之间更改 `--topic`、`--reply`、`-f` 或导出范围，可能导致低于下一轮截止 ID 的部分消息未收录在任何列表中。
 
-旧版 tdl 在导出中断后可能留下不完整的 JSON 列表。tdl 无法识别这类列表。使用 `--after` 读取这类列表时，列表遗漏的较早消息会被跳过。
+旧版 tdl 在导出中断后可能留下格式有效但缺少消息的 JSON 列表。tdl 无法识别这类列表。使用 `--after` 读取这类列表时，列表遗漏的较早消息会被跳过。
 
 ## 自定义类型
 
