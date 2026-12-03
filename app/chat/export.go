@@ -34,6 +34,7 @@ type ExportOptions struct {
 	Chat        string
 	Thread      int // topic id in forum, message id in group
 	Input       []int
+	After       []string
 	Output      string
 	Filter      string
 	OnlyMedia   bool
@@ -86,6 +87,27 @@ func Export(ctx context.Context, c *telegram.Client, kvd storage.Storage, opts E
 		return fmt.Errorf("failed to get peer: %w", err)
 	}
 
+	// broadcast replies belong to the linked discussion group.
+	id := peer.ID()
+	if p, ok := peer.(peers.Channel); opts.Thread != 0 && ok && p.IsBroadcast() {
+		raw, err := p.FullRaw(ctx)
+		if err != nil {
+			return fmt.Errorf("failed to get broadcast full raw: %w", err)
+		}
+
+		if id, ok = raw.GetLinkedChatID(); !ok {
+			return fmt.Errorf("no linked group")
+		}
+	}
+
+	afterID := 0
+	if len(opts.After) > 0 {
+		afterID, err = exportCutoff(ctx, opts.Output, opts.After, id)
+		if err != nil {
+			return err
+		}
+	}
+
 	color.Yellow("WARN: Export only generates minimal JSON for tdl download, not for backup.")
 	color.Cyan("Occasional suspensions are due to Telegram rate limitations, please wait a moment.")
 	fmt.Println()
@@ -93,6 +115,7 @@ func Export(ctx context.Context, c *telegram.Client, kvd storage.Storage, opts E
 	color.Blue("Type: %s | Input: %v", opts.Type, opts.Input)
 
 	pw := prog.New(progress.FormatNumber)
+	pw.SetAutoStop(true)
 	pw.SetUpdateFrequency(200 * time.Millisecond)
 	pw.Style().Visibility.TrackerOverall = false
 	pw.Style().Visibility.ETA = false
@@ -100,7 +123,22 @@ func Export(ctx context.Context, c *telegram.Client, kvd storage.Storage, opts E
 
 	tracker := prog.AppendTracker(pw, progress.FormatNumber, fmt.Sprintf("%s-%d", peer.VisibleName(), peer.ID()), 0)
 
-	go pw.Render()
+	rendered := make(chan struct{})
+	go func() {
+		defer close(rendered)
+		pw.Render()
+	}()
+	defer func() {
+		if rerr != nil {
+			tracker.MarkAsErrored()
+		} else {
+			tracker.MarkAsDone()
+		}
+		<-rendered
+		if rerr == nil && afterID > 0 && tracker.Value() == 0 {
+			fmt.Println("No new messages to export.")
+		}
+	}()
 
 	var q messages.Query
 	switch {
@@ -118,28 +156,11 @@ func Export(ctx context.Context, c *telegram.Client, kvd storage.Storage, opts E
 	enc := jx.NewStreamingEncoder(f, 512)
 	defer multierr.AppendInvoke(&rerr, multierr.Close(enc))
 
-	// process thread is reply type and peer is broadcast channel,
-	// so we need to set discussion group id instead of broadcast id
-	id := peer.ID()
-	if p, ok := peer.(peers.Channel); opts.Thread != 0 && ok && p.IsBroadcast() {
-		bc, _ := p.ToBroadcast()
-		raw, err := bc.FullRaw(ctx)
-		if err != nil {
-			return fmt.Errorf("failed to get broadcast full raw: %w", err)
-		}
-
-		if id, ok = raw.GetLinkedChatID(); !ok {
-			return fmt.Errorf("no linked group")
-		}
-	}
-
 	enc.ObjStart()
-	defer enc.ObjEnd()
 	enc.Field("id", func(e *jx.Encoder) { e.Int64(id) })
 
 	enc.FieldStart("messages")
 	enc.ArrStart()
-	defer enc.ArrEnd()
 
 	count := int64(0)
 
@@ -147,6 +168,9 @@ loop:
 	for msg, err := range exportHistory(ctx, q, opts) {
 		if err != nil {
 			return err
+		}
+		if afterID > 0 && msg.GetID() <= afterID {
+			break loop
 		}
 		switch opts.Type {
 		case ExportTypeTime:
@@ -211,8 +235,12 @@ loop:
 		tracker.SetValue(count)
 	}
 
-	tracker.MarkAsDone()
-	prog.Wait(ctx, pw)
+	// leave interrupted exports unreadable so --after cannot skip missing messages.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	enc.ArrEnd()
+	enc.ObjEnd()
 	return nil
 }
 

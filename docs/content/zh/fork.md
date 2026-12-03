@@ -34,6 +34,10 @@ weight: 5
 
 - [模板字段](/zh/guide/template) `TopicID` 和 `TopicTitle` 可以把带话题的群组按话题下载到各自的文件夹。请参阅 [带话题的群组](/zh/guide/download#带话题的群组)。
 
+### 导出较新的消息
+
+`tdl chat export --after` 读取现有 JSON 列表，仅导出 ID 大于其中最大消息 ID 的消息。导出中断会留下不完整的 JSON 文件，`tdl dl -f` 和 `--after` 都会拒绝读取。请参阅[从现有列表之后导出](/zh/guide/tools/export-messages#从现有列表之后导出)。
+
 ## 安装
 
 此分支尚未发布自己的版本。[安装](/zh/getting-started/installation) 页面安装的仍是上游的版本，不包含这些改动。要使用此分支，请用 Go 1.25.8 或更新版本从源码构建，并构建 64 位程序：32 位程序会因 gotd 的一个 bug 而崩溃。在 Windows 上请将输出命名为 `tdl.exe`：

@@ -34,6 +34,10 @@ From [#6](https://github.com/abetoots/tdl/pull/6):
 
 - The `TopicID` and `TopicTitle` [template fields](/guide/template) download a group with topics into one folder per topic. See [Groups with Topics](/guide/download#groups-with-topics).
 
+### Export newer messages
+
+`tdl chat export --after` uses existing JSON lists to export only messages above their highest message ID. An interrupted export leaves an incomplete JSON file that `tdl dl -f` and `--after` both reject. See [After an Existing List](/guide/tools/export-messages#after-an-existing-list).
+
 ## Installing
 
 This fork doesn't publish its own releases yet. The [installation](/getting-started/installation) instructions still install upstream's builds, which don't include these changes. To use the fork, build it from source with Go 1.25.8 or newer. Build a 64-bit binary: 32-bit builds crash because of a gotd bug. On Windows, name the output `tdl.exe`:
