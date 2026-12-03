@@ -17,7 +17,9 @@ tdl dl -f new.json
 
 - `--after FILE`, repeatable. Exports only messages whose ID is higher than the highest message ID in all the files together.
 - A file with no messages is accepted, as long as another has some. So `--after old.json --after new.json` works when nothing was new last time.
-- Every message object in a file counts, media or not, if its `type` is `message` and its ID is positive. Exports from Telegram Desktop work too.
+- Every message object in a file counts, media or not, if its `type` is `message` and its ID is positive. A message ID that isn't a whole number in range is an error, not skipped. Exports from Telegram Desktop work too, made with "Export chat history" for that one chat.
+- In private chats and basic groups, Telegram numbers messages per account, so a list must come from the same account. Channels and supergroups number them per chat. The docs say so.
+- Changing `--topic`, `--reply`, `-f` or the range between rounds can leave gaps below the next cutoff. The docs say so.
 - It combines with `-T`, `-i`, `--topic`, `--reply`, `-f` and `--all`: a message must pass all of them. The export stops at the first message that isn't newer, because messages come newest first.
 - Nothing new: the export is written with no messages, tdl says so, and exits successfully.
 - The files are only read. The old list, its resume list and its downloads aren't touched.
@@ -33,9 +35,10 @@ It is an error, before the output file is touched, if:
 
 Today, an export that fails or is cancelled leaves valid JSON with only the newest messages. `--after` on such a file would skip everything the export hadn't reached, so for every export, with or without `--after`:
 
-- it is written to `<output>.tmp`, and renamed to `<output>` only after it was finished, closed without an error, and not cancelled;
-- otherwise `<output>.tmp` is removed and an existing `<output>` stays as it was;
-- if `<output>` exists and isn't a regular file, such as `/dev/stdout`, it is written directly, as today.
+- it is written to `<output>` directly, as today (so links, redirected streams and permissions behave as before);
+- the closing `]}` is written only after the export finished without an error and wasn't cancelled. Otherwise the file is left as invalid JSON, which `tdl dl` and `--after` refuse.
+
+An interrupted export still replaces an existing `<output>`, as it does today. A temporary file and rename were tried first: they changed how symlinks, `/dev/stdout` redirected to a file and file permissions behave, and a killed process left a `.tmp` that blocked retries.
 
 Partial exports made by older versions can't be recognised. The docs say so.
 
@@ -49,8 +52,8 @@ Partial exports made by older versions can't be recognised. The docs say so.
 | Area | Cases |
 |---|---|
 | Highest ID | one file; several; order in the file doesn't matter; non-media; non-`message` types; IDs of 0 and below; Telegram Desktop shape; an empty one beside one with messages |
-| Filter | exports only newer; equal ID is left out; stops requesting pages once it meets an older message; with each of `-T time`, `id` and `last`; with a filter and `--topic`; nothing new |
-| Errors | missing file; invalid JSON; truncated JSON; no chat ID; another chat; no messages in any; `-o` equal to a file, by default name, relative against absolute path, and letter case. Each leaves an existing output file's bytes alone |
+| Filter | exports only newer; equal ID is left out; stops requesting pages once it meets an older message; with each of `-T time`, `id` and `last`, including a message above the cutoff but below the range's lower bound; with a filter and `--topic`; nothing new |
+| Errors | missing file; invalid JSON; truncated JSON; no chat ID; another chat; no messages in any; a non-integer message ID such as `12.0`; `-o` equal to a file, by default name, relative against absolute path, and letter case. Each leaves an existing output file's bytes alone |
 | Linked group | `--reply` in a channel: the file's ID is compared with the linked group's |
-| Complete or nothing | an error in the middle, a cancelled context, and a close or rename failure: no new output, an existing one unchanged, no `.tmp` left. Success replaces an existing one. A non-regular output is written directly. The same without `--after` |
+| Never looks complete | an error in the middle and a cancelled context: the output isn't valid JSON, and `--after` on it fails. Success writes complete JSON. A symlinked output updates its target. The same without `--after` |
 | Unchanged **(R)** | the bytes of a successful export without `--after` |
