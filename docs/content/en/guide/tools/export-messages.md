@@ -49,6 +49,19 @@ Export with specific output file path. Default: `tdl-export.json`.
 tdl chat export -c CHAT -o /path/to/output.json
 {{< /command >}}
 
+## After an Existing List
+
+Use an existing tdl or Telegram Desktop JSON export to download only newer messages from the same chat.
+
+{{< command >}}
+tdl chat export -c CHAT --after old.json -o new.json
+tdl dl -f new.json
+{{< /command >}}
+
+For later rounds, repeat `--after` for each list, for example `--after old.json --after new.json`, and choose a fresh output path. The export includes only messages above the highest message ID across those lists. Keep using the same `--topic` and `-f` options to cover the same topic and filter.
+
+Older versions could leave a partial JSON export after an interruption. These lists have no marker that tdl can recognize. Using one with `--after` skips any older messages missing from it.
+
 ## Custom Type
 
 ### Time Range
