@@ -49,6 +49,19 @@ tdl chat export -c CHAT --reply POST_ID
 tdl chat export -c CHAT -o /path/to/output.json
 {{< /command >}}
 
+## 从现有列表之后导出
+
+使用 tdl 或 Telegram Desktop 已导出的 JSON 列表，仅下载同一聊天中的较新消息。
+
+{{< command >}}
+tdl chat export -c CHAT --after old.json -o new.json
+tdl dl -f new.json
+{{< /command >}}
+
+后续导出时，可以为每份列表重复指定 `--after`，例如 `--after old.json --after new.json`，并选择新的输出路径。导出只包含消息 ID 大于这些列表中最大消息 ID 的消息。继续使用相同的 `--topic` 和 `-f` 参数，以沿用原来的话题和过滤条件。
+
+旧版 tdl 在导出中断后可能留下不完整的 JSON 列表。tdl 无法识别这类列表。使用 `--after` 读取这类列表时，列表遗漏的较早消息会被跳过。
+
 ## 自定义类型
 
 ### 时间范围
