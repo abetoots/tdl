@@ -27,6 +27,7 @@ tdl dl -f new.json
 It is an error, before the output file is touched, if:
 
 - a file can't be read, isn't valid JSON, has no chat ID, or has no `messages` array;
+- a `message` in a file has a missing ID, or one that isn't a whole number within 32 bits;
 - a file's chat ID isn't the ID that this export would write;
 - no file has a message;
 - `-o`, or its default `tdl-export.json`, names one of the files: the same absolute, cleaned path ignoring letter case, or the same file through a link.
@@ -36,7 +37,7 @@ It is an error, before the output file is touched, if:
 Today, an export that fails or is cancelled leaves valid JSON with only the newest messages. `--after` on such a file would skip everything the export hadn't reached, so for every export, with or without `--after`:
 
 - it is written to `<output>` directly, as today (so links, redirected streams and permissions behave as before);
-- the closing `]}` is written only after the export finished without an error and wasn't cancelled. Otherwise the file is left as invalid JSON, which `tdl dl` and `--after` refuse.
+- the closing `]}` is written only after the export finished without an error and wasn't cancelled. Otherwise the file is left as invalid JSON, which `tdl dl` and `--after` refuse. A Ctrl+C or close error after the last message was checked can still leave complete JSON; it then holds every message, so it is correct.
 
 An interrupted export still replaces an existing `<output>`, as it does today. A temporary file and rename were tried first: they changed how symlinks, `/dev/stdout` redirected to a file and file permissions behave, and a killed process left a `.tmp` that blocked retries.
 
