@@ -101,17 +101,20 @@ func readExportMessageID(d *jx.Decoder) (int, error) {
 		return 0, d.Skip()
 	}
 	var id int
+	var idErr error
 	var typ string
 	err := d.Obj(func(d *jx.Decoder, key string) error {
 		switch {
-		case key == exportIDField && d.Next() == jx.Number:
+		case key == exportIDField:
+			if d.Next() != jx.Number {
+				idErr = errors.New("expected a JSON integer")
+				return d.Skip()
+			}
 			number, err := d.Num()
 			if err != nil {
 				return err
 			}
-			if value, err := strconv.Atoi(number.String()); err == nil {
-				id = value
-			}
+			id, idErr = strconv.Atoi(number.String())
 			return nil
 		case key == "type" && d.Next() == jx.String:
 			var err error
@@ -121,8 +124,11 @@ func readExportMessageID(d *jx.Decoder) (int, error) {
 			return d.Skip()
 		}
 	})
-	if typ != "message" {
+	if err != nil || typ != "message" {
 		return 0, err
 	}
-	return id, err
+	if idErr != nil {
+		return 0, fmt.Errorf("invalid message ID: %w", idErr)
+	}
+	return id, nil
 }
