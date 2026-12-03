@@ -414,3 +414,21 @@ func TestExportAfterHardLink(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, exportList, string(data))
 }
+
+func TestExportAfterRequiresMessagesArray(t *testing.T) {
+	for name, list := range map[string]string{
+		"users list":      `{"id":42,"users":[]}`,
+		"null messages":   `{"id":42,"messages":null}`,
+		"object messages": `{"id":42,"messages":{}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			old := writeExportList(t, filepath.Join(dir, "old.json"), exportList)
+			other := writeExportList(t, filepath.Join(dir, "other.json"), list)
+			// beside a valid list, a file without messages must still be refused
+			_, err := exportCutoff(t.Context(), filepath.Join(dir, "new.json"), []string{old, other}, 42)
+			require.ErrorContains(t, err, "other.json")
+			require.ErrorContains(t, err, "messages")
+		})
+	}
+}
