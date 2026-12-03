@@ -3,20 +3,23 @@ package chat
 import (
 	"context"
 	"errors"
-	"fmt"
 	"math"
 	"os"
 	"path/filepath"
-	"runtime"
+	"strings"
 	"testing"
 
+	"github.com/bcicen/jstream"
 	"github.com/gotd/td/bin"
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/query/messages"
 	"github.com/gotd/td/tg"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/iyear/tdl/core/dcpool"
 	"github.com/iyear/tdl/core/storage"
+	"github.com/iyear/tdl/pkg/tmessage"
 )
 
 type exportTestStorage map[string][]byte
@@ -62,60 +65,63 @@ func exportTestPage(output bin.Decoder, items ...tg.MessageClass) error {
 	return nil
 }
 
-func TestExportOutput(t *testing.T) {
-	const original = "previous export"
+type exportTestPool struct {
+	dcpool.Pool
+	client *tg.Client
+}
+
+func (p exportTestPool) Default(context.Context) *tg.Client { return p.client }
+
+func TestExportInterrupted(t *testing.T) {
 	queryErr := errors.New("history failed")
 	for _, tc := range []struct {
-		name     string
-		existing bool
-		cancel   bool
-		wantErr  error
+		name    string
+		after   bool
+		wantErr error
 	}{
-		{name: "interrupted new", wantErr: queryErr},
-		{name: "interrupted existing", existing: true, wantErr: queryErr},
-		{name: "cancelled new", cancel: true, wantErr: context.Canceled},
-		{name: "cancelled existing", existing: true, cancel: true, wantErr: context.Canceled},
-		{name: "success replaces existing", existing: true},
+		{name: "history error", wantErr: queryErr},
+		{name: "history error with after", after: true, wantErr: queryErr},
+		{name: "cancelled", wantErr: context.Canceled},
+		{name: "cancelled with after", after: true, wantErr: context.Canceled},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			path := filepath.Join(t.TempDir(), "export.json")
-			if tc.existing {
-				require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
+			dir := t.TempDir()
+			path := writeExportList(t, filepath.Join(dir, "export.json"), exportList)
+			opts := ExportOptions{Type: ExportTypeId, Input: []int{0, 100}, Output: path, Filter: "true", All: true, WithContent: true}
+			const source = `{"id":42,"messages":[{"id":6,"type":"message"}]}`
+			if tc.after {
+				opts.After = []string{writeExportList(t, filepath.Join(dir, "old.json"), source)}
 			}
 			c := exportTestClient(func(_ context.Context, input bin.Encoder, output bin.Decoder) error {
-				req := input.(*tg.MessagesGetHistoryRequest)
+				req, ok := input.(*tg.MessagesGetHistoryRequest)
+				if !ok {
+					return errors.New("unexpected request")
+				}
 				if req.OffsetID == 101 {
-					if tc.wantErr == nil {
-						data, err := os.ReadFile(path)
-						require.NoError(t, err)
-						require.Equal(t, original, string(data), "output must stay intact during export")
-					}
 					return exportTestPage(output, &tg.Message{ID: 7, Date: 100, Message: "hello"})
 				}
 				require.Equal(t, 7, req.OffsetID)
-				if tc.cancel {
+				if tc.wantErr == context.Canceled {
 					cancel()
-				} else if tc.wantErr != nil {
-					return tc.wantErr
+					return exportTestPage(output)
 				}
-				return exportTestPage(output)
+				return tc.wantErr
 			})
-			opts := ExportOptions{Type: ExportTypeId, Input: []int{0, 100}, Output: path, Filter: "true", All: true, WithContent: true}
-			err := Export(ctx, c, exportTestStorage{}, opts)
-			require.ErrorIs(t, err, tc.wantErr)
-			require.NoFileExists(t, path+".tmp")
-			if tc.wantErr != nil && !tc.existing {
-				require.NoFileExists(t, path)
-				return
-			}
+			kvd := exportTestStorage{}
+			require.ErrorIs(t, Export(ctx, c, kvd, opts), tc.wantErr)
 			data, err := os.ReadFile(path)
 			require.NoError(t, err)
-			if tc.wantErr != nil {
-				require.Equal(t, original, string(data))
-			} else {
-				require.Equal(t, exportTestJSON, string(data))
+			assert.Equal(t, strings.TrimSuffix(exportTestJSON, "]}"), string(data))
+			_, _, err = readExportIDs(t.Context(), path)
+			assert.Error(t, err, "--after reader accepted the interrupted export")
+			_, err = tmessage.Parse(tmessage.FromFile(t.Context(), exportTestPool{client: c.API()}, kvd, []string{path}, true))
+			assert.ErrorAs(t, err, new(jstream.DecoderError), "download reader must reject the incomplete JSON")
+			if tc.after {
+				data, err := os.ReadFile(opts.After[0])
+				require.NoError(t, err)
+				require.Equal(t, source, string(data))
 			}
 		})
 	}
@@ -137,69 +143,25 @@ func TestExportBytes(t *testing.T) {
 	require.Equal(t, exportTestJSON, string(data))
 }
 
-func TestWriteExportFailure(t *testing.T) {
-	for _, existing := range []bool{false, true} {
-		t.Run(fmt.Sprintf("close failure existing=%t", existing), func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "export.json")
-			const original = "previous export"
-			if existing {
-				require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
-			}
-			err := writeExport(t.Context(), path, func(f *os.File) error {
-				_, err := f.WriteString(exportTestJSON)
-				require.NoError(t, err)
-				return f.Close()
-			})
-			require.ErrorIs(t, err, os.ErrClosed)
-			require.NoFileExists(t, path+".tmp")
-			if existing {
-				data, err := os.ReadFile(path)
-				require.NoError(t, err)
-				require.Equal(t, original, string(data))
-			} else {
-				require.NoFileExists(t, path)
-			}
-		})
+func TestExportSymlinkOutput(t *testing.T) {
+	dir := t.TempDir()
+	target := writeExportList(t, filepath.Join(dir, "target.json"), exportList)
+	path := filepath.Join(dir, "export.json")
+	if err := os.Symlink(target, path); err != nil {
+		t.Skipf("cannot create symlink: %v", err)
 	}
-	t.Run("rename failure", func(t *testing.T) {
-		path := filepath.Join(t.TempDir(), "export.json")
-		err := writeExport(t.Context(), path, func(f *os.File) error {
-			_, err := f.WriteString(exportTestJSON)
-			require.NoError(t, err)
-			if runtime.GOOS == windowsGOOS {
-				// windows doesn't let the test move an open file.
-				t.Skip("requires moving an open file")
-			}
-			if f.Name() == path {
-				require.NoError(t, os.Rename(path, path+".partial"))
-			}
-			require.NoError(t, os.Mkdir(path, 0o700))
-			return os.WriteFile(filepath.Join(path, "sentinel"), []byte("keep me"), 0o600)
-		})
-		require.Error(t, err)
-		require.NoFileExists(t, path+".tmp")
-		require.NoFileExists(t, path+".partial")
-		data, err := os.ReadFile(filepath.Join(path, "sentinel"))
-		require.NoError(t, err)
-		require.Equal(t, "keep me", string(data))
+	c := exportTestClient(func(_ context.Context, _ bin.Encoder, output bin.Decoder) error {
+		return exportTestPage(output)
 	})
-}
-
-func TestWriteExportNonRegular(t *testing.T) {
-	if runtime.GOOS == windowsGOOS {
-		t.Skip("requires /dev/null")
-	}
-	path := filepath.Join(t.TempDir(), "discard.json")
-	require.NoError(t, os.Symlink(os.DevNull, path))
-	require.NoError(t, writeExport(t.Context(), path, func(f *os.File) error {
-		require.Equal(t, path, f.Name())
-		_, err := f.WriteString(exportTestJSON)
-		return err
+	require.NoError(t, Export(t.Context(), c, exportTestStorage{}, ExportOptions{
+		Type: ExportTypeId, Input: []int{0, math.MaxInt}, Output: path, Filter: "true",
 	}))
-	target, err := os.Readlink(path)
+	data, err := os.ReadFile(target)
 	require.NoError(t, err)
-	require.Equal(t, os.DevNull, target)
-	require.NoFileExists(t, path+".tmp")
+	assert.Equal(t, emptyList, string(data))
+	link, err := os.Readlink(path)
+	assert.NoError(t, err)
+	assert.Equal(t, target, link)
 }
 
 func TestExportHistoryContinuesAfterShortPage(t *testing.T) {

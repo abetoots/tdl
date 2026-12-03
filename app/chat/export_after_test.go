@@ -114,8 +114,8 @@ func TestExportAfterFilters(t *testing.T) {
 		offsetDate int
 		want       []int
 	}{
-		{"time", ExportTypeTime, []int{100, 250}, 0, 251, []int{12}},
-		{"id", ExportTypeId, []int{11, 12}, 13, 0, []int{12}},
+		{"time", ExportTypeTime, []int{100, 250}, 0, 251, []int{13}},
+		{"id", ExportTypeId, []int{13, 13}, 14, 0, []int{13}},
 		{"last", ExportTypeLast, []int{4}, 0, 0, []int{13, 12}},
 		{"last limits newer messages", ExportTypeLast, []int{1}, 0, 0, []int{13}},
 	} {
@@ -132,11 +132,8 @@ func TestExportAfterFilters(t *testing.T) {
 				}
 				require.Equal(t, tc.offsetID, req.OffsetID)
 				require.Equal(t, tc.offsetDate, req.OffsetDate)
-				items := []tg.MessageClass{&tg.Message{ID: 12, Date: 250}, &tg.Message{ID: 11, Date: 100}, &tg.Message{ID: 10, Date: 90}}
-				if tc.typ == ExportTypeLast {
-					items = append(items, &tg.Message{ID: 13, Date: 300})
-				}
-				return exportTestPage(output, items...)
+				return exportTestPage(output, &tg.Message{ID: 13, Date: 250}, &tg.Message{ID: 12, Date: 90},
+					&tg.Message{ID: 11, Date: 80}, &tg.Message{ID: 10, Date: 70})
 			})
 			require.NoError(t, Export(t.Context(), c, exportTestStorage{}, opts))
 			_, ids := readExportList(t, opts.Output)
@@ -200,7 +197,6 @@ func TestExportAfterThread(t *testing.T) {
 				require.NoError(t, readErr)
 				require.Equal(t, "keep me", string(data))
 				require.Zero(t, calls)
-				require.NoFileExists(t, path+".tmp")
 				return
 			}
 			require.NoError(t, err)
@@ -243,6 +239,7 @@ func TestExportAfterNothingNew(t *testing.T) {
 
 func TestExportAfterValidation(t *testing.T) {
 	const defaultOutput = "tdl-export.json"
+	const invalidMessageID = "invalid message ID"
 
 	for _, tc := range []struct {
 		name    string
@@ -255,6 +252,11 @@ func TestExportAfterValidation(t *testing.T) {
 		{"truncated JSON", `{"id":42,"messages":[{"id":11,"type":"message"}]`, "old.json"},
 		{"trailing JSON", exportList + `{}`, "old.json"},
 		{"truncated trailing JSON", exportList + `{"id":`, "old.json"},
+		{"decimal ID", `{"id":42,"messages":[{"id":11,"type":"message"},{"id":12.0,"type":"message"}]}`, invalidMessageID},
+		{"exponent ID", `{"id":42,"messages":[{"id":11,"type":"message"},{"type":"message","id":1e3}]}`, invalidMessageID},
+		{"fractional ID", `{"id":42,"messages":[{"id":11,"type":"message"},{"id":1.5,"type":"message"}]}`, invalidMessageID},
+		{"overflowing ID", `{"id":42,"messages":[{"id":11,"type":"message"},{"id":9223372036854775808,"type":"message"}]}`, invalidMessageID},
+		{"string ID", `{"id":42,"messages":[{"id":11,"type":"message"},{"id":"12","type":"message"}]}`, invalidMessageID},
 		{"missing chat ID", `{"messages":[{"id":11,"type":"message"}]}`, "chat ID"},
 		{"another chat", `{"id":43,"messages":[{"id":11,"type":"message"}]}`, "chat ID"},
 		{"all lists empty", emptyList, "no messages"},
@@ -289,37 +291,15 @@ func TestExportAfterValidation(t *testing.T) {
 				After: []string{writeExportList(t, filepath.Join(dir, "empty.json"), emptyList), list},
 			})
 			require.ErrorContains(t, err, tc.wantErr)
+			if tc.wantErr == invalidMessageID {
+				require.ErrorContains(t, err, filepath.Base(list))
+			}
 			require.Zero(t, calls)
 			data, err := os.ReadFile(path)
 			require.NoError(t, err)
 			require.Equal(t, exportList, string(data))
-			require.NoFileExists(t, path+".tmp")
 		})
 	}
-}
-
-func TestExportAfterInterrupted(t *testing.T) {
-	dir := t.TempDir()
-	path := writeExportList(t, filepath.Join(dir, "export.json"), "keep me")
-	list := writeExportList(t, filepath.Join(dir, "old.json"), exportList)
-	queryErr := fmt.Errorf("history failed")
-	c := exportTestClient(func(_ context.Context, input bin.Encoder, output bin.Decoder) error {
-		if input.(*tg.MessagesGetHistoryRequest).OffsetID == 0 {
-			return exportTestPage(output, &tg.Message{ID: 12})
-		}
-		return queryErr
-	})
-	err := Export(t.Context(), c, exportTestStorage{}, ExportOptions{
-		Type: ExportTypeId, Input: []int{0, math.MaxInt}, Filter: "true", All: true, Output: path, After: []string{list},
-	})
-	require.ErrorIs(t, err, queryErr)
-	require.NoFileExists(t, path+".tmp")
-	data, err := os.ReadFile(path)
-	require.NoError(t, err)
-	require.Equal(t, "keep me", string(data))
-	data, err = os.ReadFile(list)
-	require.NoError(t, err)
-	require.Equal(t, exportList, string(data))
 }
 
 func TestExportAfterSymlinkPaths(t *testing.T) {

@@ -3,7 +3,6 @@ package chat
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"iter"
 	"math"
@@ -148,134 +147,101 @@ func Export(ctx context.Context, c *telegram.Client, kvd storage.Storage, opts E
 	default: // history
 		q = query.NewQuery(c.API()).Messages().GetHistory(peer.InputPeer())
 	}
-	return writeExport(ctx, opts.Output, func(f *os.File) (rerr error) {
-		enc := jx.NewStreamingEncoder(f, 512)
-		defer multierr.AppendInvoke(&rerr, multierr.Close(enc))
-
-		enc.ObjStart()
-		defer enc.ObjEnd()
-		enc.Field("id", func(e *jx.Encoder) { e.Int64(id) })
-
-		enc.FieldStart("messages")
-		enc.ArrStart()
-		defer enc.ArrEnd()
-
-		count := int64(0)
-
-	loop:
-		for msg, err := range exportHistory(ctx, q, opts) {
-			if err != nil {
-				return err
-			}
-			if afterID > 0 && msg.GetID() <= afterID {
-				break loop
-			}
-			switch opts.Type {
-			case ExportTypeTime:
-				if msg.GetDate() < opts.Input[0] {
-					break loop
-				}
-				if msg.GetDate() > opts.Input[1] {
-					continue
-				}
-			case ExportTypeId:
-				if msg.GetID() < opts.Input[0] {
-					break loop
-				}
-			case ExportTypeLast:
-				if count >= int64(opts.Input[0]) {
-					break loop
-				}
-			}
-
-			m, ok := msg.(*tg.Message)
-			if !ok {
-				continue
-			}
-			// only get media messages
-			media, ok := tmedia.GetMedia(m)
-			if !ok && !opts.All {
-				continue
-			}
-
-			b, err := texpr.Run(filter, texpr.ConvertEnvMessage(m))
-			if err != nil {
-				return fmt.Errorf("failed to run filter: %w", err)
-			}
-			if !b.(bool) { // filtered
-				continue
-			}
-
-			fileName := ""
-			if media != nil { // #207
-				fileName = media.Name
-			}
-			t := &Message{
-				ID:   m.ID,
-				Type: "message",
-				File: fileName,
-			}
-			if opts.WithContent {
-				t.Date = m.Date
-				t.Text = m.Message
-			}
-			if opts.Raw {
-				t.Raw = m
-			}
-
-			mb, err := json.Marshal(t)
-			if err != nil {
-				return fmt.Errorf("failed to marshal message: %w", err)
-			}
-			enc.Raw(mb)
-
-			count++
-			tracker.SetValue(count)
-		}
-
-		return nil
-	})
-}
-
-func writeExport(ctx context.Context, output string, write func(*os.File) error) (rerr error) {
-	info, err := os.Stat(output)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-
-	path, flags, mode := output, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, os.FileMode(0o666)
-	if info == nil || info.Mode().IsRegular() {
-		// an exclusive open keeps other files and in-flight exports safe.
-		path, flags = output+".tmp", os.O_WRONLY|os.O_CREATE|os.O_EXCL
-		if info != nil {
-			mode = info.Mode().Perm()
-		}
-	}
-	f, err := os.OpenFile(path, flags, mode)
+	f, err := os.Create(opts.Output)
 	if err != nil {
 		return err
 	}
+	defer multierr.AppendInvoke(&rerr, multierr.Close(f))
 
-	finished := false
-	defer func() {
-		multierr.AppendInto(&rerr, f.Close())
-		if path == output {
-			return
+	enc := jx.NewStreamingEncoder(f, 512)
+	defer multierr.AppendInvoke(&rerr, multierr.Close(enc))
+
+	enc.ObjStart()
+	enc.Field("id", func(e *jx.Encoder) { e.Int64(id) })
+
+	enc.FieldStart("messages")
+	enc.ArrStart()
+
+	count := int64(0)
+
+loop:
+	for msg, err := range exportHistory(ctx, q, opts) {
+		if err != nil {
+			return err
 		}
-		if finished && rerr == nil {
-			rerr = ctx.Err()
-			if rerr == nil {
-				rerr = os.Rename(path, output)
-				if rerr == nil {
-					return
-				}
+		if afterID > 0 && msg.GetID() <= afterID {
+			break loop
+		}
+		switch opts.Type {
+		case ExportTypeTime:
+			if msg.GetDate() < opts.Input[0] {
+				break loop
+			}
+			if msg.GetDate() > opts.Input[1] {
+				continue
+			}
+		case ExportTypeId:
+			if msg.GetID() < opts.Input[0] {
+				break loop
+			}
+		case ExportTypeLast:
+			if count >= int64(opts.Input[0]) {
+				break loop
 			}
 		}
-		multierr.AppendInto(&rerr, os.Remove(path))
-	}()
-	rerr = write(f)
-	finished = true
-	return rerr
+
+		m, ok := msg.(*tg.Message)
+		if !ok {
+			continue
+		}
+		// only get media messages
+		media, ok := tmedia.GetMedia(m)
+		if !ok && !opts.All {
+			continue
+		}
+
+		b, err := texpr.Run(filter, texpr.ConvertEnvMessage(m))
+		if err != nil {
+			return fmt.Errorf("failed to run filter: %w", err)
+		}
+		if !b.(bool) { // filtered
+			continue
+		}
+
+		fileName := ""
+		if media != nil { // #207
+			fileName = media.Name
+		}
+		t := &Message{
+			ID:   m.ID,
+			Type: "message",
+			File: fileName,
+		}
+		if opts.WithContent {
+			t.Date = m.Date
+			t.Text = m.Message
+		}
+		if opts.Raw {
+			t.Raw = m
+		}
+
+		mb, err := json.Marshal(t)
+		if err != nil {
+			return fmt.Errorf("failed to marshal message: %w", err)
+		}
+		enc.Raw(mb)
+
+		count++
+		tracker.SetValue(count)
+	}
+
+	// leave interrupted exports unreadable so --after cannot skip missing messages.
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	enc.ArrEnd()
+	enc.ObjEnd()
+	return nil
 }
 
 func exportHistory(ctx context.Context, q messages.Query, opts ExportOptions) iter.Seq2[tg.NotEmptyMessage, error] {
