@@ -60,7 +60,7 @@ tdl chat export -c CHAT --after old.json -o new.json
 tdl dl -f new.json
 {{< /command >}}
 
-后续导出时，可以为每份列表重复指定 `--after`，例如 `--after old.json --after new.json`，并选择新的输出路径。导出只包含消息 ID 大于这些列表中最大消息 ID 的消息。两轮之间更改 `--topic`、`--reply`、`-f` 或导出范围，可能导致低于下一轮截止 ID 的部分消息未收录在任何列表中。
+后续导出时，可以为每份列表重复指定 `--after`，例如 `--after old.json --after new.json`，并选择新的输出路径。导出只包含消息 ID 大于这些列表中最大消息 ID 的消息。两轮之间更改 `--topic`、`--reply`、`-f`、`--all` 或导出范围，可能导致低于下一轮截止 ID 的部分消息未收录在任何列表中。
 
 旧版 tdl 在导出中断后可能留下格式有效但缺少消息的 JSON 列表。tdl 无法识别这类列表。使用 `--after` 读取这类列表时，列表遗漏的较早消息会被跳过。
 

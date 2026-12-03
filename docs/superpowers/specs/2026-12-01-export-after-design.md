@@ -17,9 +17,9 @@ tdl dl -f new.json
 
 - `--after FILE`, repeatable. Exports only messages whose ID is higher than the highest message ID in all the files together.
 - A file with no messages is accepted, as long as another has some. So `--after old.json --after new.json` works when nothing was new last time.
-- Every message object in a file counts, media or not, if its `type` is `message` and its ID is positive. A message ID that isn't a whole number in range is an error, not skipped. Exports from Telegram Desktop work too, made with "Export chat history" for that one chat.
+- Every message object in a file counts, media or not, if its `type` is `message` and its ID is positive. A message ID that is missing, or isn't a whole number within 32 bits, is an error, not skipped. Exports from Telegram Desktop work too, made with "Export chat history" for that one chat.
 - In private chats and basic groups, Telegram numbers messages per account, so a list must come from the same account. Channels and supergroups number them per chat. The docs say so.
-- Changing `--topic`, `--reply`, `-f` or the range between rounds can leave gaps below the next cutoff. The docs say so.
+- Changing `--topic`, `--reply`, `-f`, `--all` or the range between rounds can leave gaps below the next cutoff. The docs say so.
 - It combines with `-T`, `-i`, `--topic`, `--reply`, `-f` and `--all`: a message must pass all of them. The export stops at the first message that isn't newer, because messages come newest first.
 - Nothing new: the export is written with no messages, tdl says so, and exits successfully.
 - The files are only read. The old list, its resume list and its downloads aren't touched.

@@ -257,6 +257,8 @@ func TestExportAfterValidation(t *testing.T) {
 		{"fractional ID", `{"id":42,"messages":[{"id":11,"type":"message"},{"id":1.5,"type":"message"}]}`, invalidMessageID},
 		{"overflowing ID", `{"id":42,"messages":[{"id":11,"type":"message"},{"id":9223372036854775808,"type":"message"}]}`, invalidMessageID},
 		{"string ID", `{"id":42,"messages":[{"id":11,"type":"message"},{"id":"12","type":"message"}]}`, invalidMessageID},
+		{"missing ID", `{"id":42,"messages":[{"id":11,"type":"message"},{"type":"message"}]}`, invalidMessageID},
+		{"ID above 32 bits", `{"id":42,"messages":[{"id":11,"type":"message"},{"id":3000000000,"type":"message"}]}`, invalidMessageID},
 		{"missing chat ID", `{"messages":[{"id":11,"type":"message"}]}`, "chat ID"},
 		{"another chat", `{"id":43,"messages":[{"id":11,"type":"message"}]}`, "chat ID"},
 		{"all lists empty", emptyList, "no messages"},
