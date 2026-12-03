@@ -197,9 +197,6 @@ func TestTempFileCreationErrorStopsBeforeTransfer(t *testing.T) {
 			if tc.directory {
 				assert.DirExists(t, preferred)
 			}
-			for len(it.elem) > 0 {
-				require.NoError(t, it.Value().(*iterElem).to.Close())
-			}
 		})
 	}
 }

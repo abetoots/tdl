@@ -233,7 +233,11 @@ func TestTempFileKeepsPublicationLockedThroughTimestamp(t *testing.T) {
 	}()
 	// if publication unlocked early, force the second timestamp to land first.
 	if unlocked {
-		<-secondDone
+		select {
+		case <-secondDone:
+		case <-time.After(time.Second):
+			// the second call is blocked, so something else serialises publication
+		}
 	}
 	close(releaseFirst)
 	<-firstDone
@@ -275,6 +279,10 @@ func TestTempFileRejectsFinalRenameOntoRunningTemp(t *testing.T) {
 			}
 			assertTempContent(t, victim.to.Name(), "first payload")
 			assertTempContent(t, contender.to.Name(), tc.payload)
+			// a rejected download releases its name
+			again := queueTempTest(t, it, p, tc.contender, 4)
+			assert.Equal(t, contender.to.Name(), again.to.Name())
+			p.OnDone(again, context.Canceled)
 			p.OnDone(victim, nil)
 			assert.Contains(t, it.Finished(), victim.logicalPos)
 			for _, elem := range unrelated {

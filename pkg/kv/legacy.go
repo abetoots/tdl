@@ -136,6 +136,7 @@ func (l *legacyKV) Get(_ context.Context, key string) ([]byte, error) {
 	var val []byte
 
 	if err := l.db.View(func(tx *bbolt.Tx) error {
+		// copy inside the transaction: bbolt's memory is only valid until it ends
 		val = bytes.Clone(tx.Bucket(l.ns).Get([]byte(key)))
 		return nil
 	}); err != nil {
