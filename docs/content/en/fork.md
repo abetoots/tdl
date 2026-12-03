@@ -36,7 +36,7 @@ From [#6](https://github.com/abetoots/tdl/pull/6):
 
 ### Export newer messages
 
-`tdl chat export --after` uses existing JSON lists to export only messages above their highest message ID. An interrupted export to a regular file leaves any previous output intact. See [After an Existing List](/guide/tools/export-messages#after-an-existing-list).
+`tdl chat export --after` uses existing JSON lists to export only messages above their highest message ID. An interrupted export leaves an incomplete JSON file that `tdl dl -f` and `--after` both reject. See [After an Existing List](/guide/tools/export-messages#after-an-existing-list).
 
 ## Installing
 

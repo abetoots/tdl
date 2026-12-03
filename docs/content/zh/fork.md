@@ -36,7 +36,7 @@ weight: 5
 
 ### 导出较新的消息
 
-`tdl chat export --after` 读取现有 JSON 列表，仅导出 ID 大于其中最大消息 ID 的消息。导出到普通文件时，如果导出中断，原有输出文件会保留。请参阅[从现有列表之后导出](/zh/guide/tools/export-messages#从现有列表之后导出)。
+`tdl chat export --after` 读取现有 JSON 列表，仅导出 ID 大于其中最大消息 ID 的消息。导出中断会留下不完整的 JSON 文件，`tdl dl -f` 和 `--after` 都会拒绝读取。请参阅[从现有列表之后导出](/zh/guide/tools/export-messages#从现有列表之后导出)。
 
 ## 安装
 
