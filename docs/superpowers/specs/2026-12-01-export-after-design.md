@@ -2,7 +2,7 @@
 
 Tracking: #11
 
-Status: approved by the owner, 2026-12-01, except the part marked **(call)**
+Status: approved by the owner, 2026-12-01; the part marked **(call)** ratified by the owner, 2026-12-03
 
 ## Use case
 
@@ -26,10 +26,10 @@ tdl dl -f new.json
 
 It is an error, before the output file is touched, if:
 
-- a file can't be read, isn't valid JSON, or has no chat ID;
+- a file can't be read, isn't valid JSON, has no chat ID, or has no `messages` array;
 - a file's chat ID isn't the ID that this export would write;
 - no file has a message;
-- `-o`, or its default `tdl-export.json`, names one of the files. Names are compared as absolute, cleaned paths, ignoring letter case.
+- `-o`, or its default `tdl-export.json`, names one of the files: the same absolute, cleaned path ignoring letter case, or the same file through a link.
 
 ## An interrupted export never looks complete **(call)**
 
@@ -39,6 +39,8 @@ Today, an export that fails or is cancelled leaves valid JSON with only the newe
 - the closing `]}` is written only after the export finished without an error and wasn't cancelled. Otherwise the file is left as invalid JSON, which `tdl dl` and `--after` refuse.
 
 An interrupted export still replaces an existing `<output>`, as it does today. A temporary file and rename were tried first: they changed how symlinks, `/dev/stdout` redirected to a file and file permissions behave, and a killed process left a `.tmp` that blocked retries.
+
+Decided by Claude during review on 2026-12-03, after Codex's review found those regressions; ratified by the owner the same day. Reversible: the rename version is in this branch's history (ead559f).
 
 Partial exports made by older versions can't be recognised. The docs say so.
 
