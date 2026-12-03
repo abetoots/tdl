@@ -65,6 +65,22 @@ func exportTestPage(output bin.Decoder, items ...tg.MessageClass) error {
 	return nil
 }
 
+func captureExportStdout(t *testing.T, run func() error) (string, error) {
+	t.Helper()
+	stdout, err := os.Create(filepath.Join(t.TempDir(), "stdout.txt"))
+	require.NoError(t, err)
+	saved := os.Stdout
+	os.Stdout = stdout
+	defer func() {
+		os.Stdout = saved
+		_ = stdout.Close()
+	}()
+	runErr := run()
+	log, err := os.ReadFile(stdout.Name())
+	require.NoError(t, err)
+	return string(log), runErr
+}
+
 type exportTestPool struct {
 	dcpool.Pool
 	client *tg.Client
@@ -110,7 +126,11 @@ func TestExportInterrupted(t *testing.T) {
 				return tc.wantErr
 			})
 			kvd := exportTestStorage{}
-			require.ErrorIs(t, Export(ctx, c, kvd, opts), tc.wantErr)
+			log, err := captureExportStdout(t, func() error { return Export(ctx, c, kvd, opts) })
+			require.ErrorIs(t, err, tc.wantErr)
+			if tc.after {
+				assert.NotContains(t, log, noNewMessages)
+			}
 			data, err := os.ReadFile(path)
 			require.NoError(t, err)
 			assert.Equal(t, strings.TrimSuffix(exportTestJSON, "]}"), string(data))
@@ -128,7 +148,8 @@ func TestExportInterrupted(t *testing.T) {
 }
 
 func TestExportBytes(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "export.json")
+	dir := t.TempDir()
+	path := filepath.Join(dir, "export.json")
 	c := exportTestClient(func(_ context.Context, input bin.Encoder, output bin.Decoder) error {
 		if input.(*tg.MessagesGetHistoryRequest).OffsetID == 101 {
 			return exportTestPage(output, &tg.Message{ID: 7, Date: 100, Message: "hello"})
@@ -141,6 +162,14 @@ func TestExportBytes(t *testing.T) {
 	data, err := os.ReadFile(path)
 	require.NoError(t, err)
 	require.Equal(t, exportTestJSON, string(data))
+	reference, err := os.Create(filepath.Join(dir, "reference.json"))
+	require.NoError(t, err)
+	require.NoError(t, reference.Close())
+	want, err := os.Stat(reference.Name())
+	require.NoError(t, err)
+	got, err := os.Stat(path)
+	require.NoError(t, err)
+	require.Equal(t, want.Mode().Perm(), got.Mode().Perm())
 }
 
 func TestExportSymlinkOutput(t *testing.T) {

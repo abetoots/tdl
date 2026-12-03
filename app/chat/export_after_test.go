@@ -18,8 +18,9 @@ import (
 )
 
 const (
-	exportList = `{"id":42,"messages":[{"id":11,"type":"message"}]}`
-	emptyList  = `{"id":42,"messages":[]}`
+	exportList    = `{"id":42,"messages":[{"id":11,"type":"message"}]}`
+	emptyList     = `{"id":42,"messages":[]}`
+	noNewMessages = "No new messages"
 )
 
 func writeExportList(t *testing.T, path, body string) string {
@@ -142,6 +143,45 @@ func TestExportAfterFilters(t *testing.T) {
 	}
 }
 
+func TestExportAfterStopsBeforeFilters(t *testing.T) {
+	media := &tg.MessageMediaDocument{Document: &tg.Document{ID: 80, MimeType: "application/zip"}}
+	attachment := func(id int) *tg.Message {
+		m := &tg.Message{ID: id}
+		m.SetMedia(media)
+		return m
+	}
+	for _, tc := range []struct {
+		name   string
+		cutoff tg.MessageClass
+		filter string
+	}{
+		{"text only", &tg.Message{ID: 11, Message: "text only"}, "true"},
+		{"expression rejects", attachment(11), "ID != 11"},
+		{"service message", &tg.MessageService{ID: 11}, "true"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			opts := ExportOptions{
+				Type: ExportTypeId, Input: []int{0, math.MaxInt}, Filter: tc.filter, Output: filepath.Join(dir, "export.json"),
+				After: []string{writeExportList(t, filepath.Join(dir, "old.json"), exportList)},
+			}
+			calls := 0
+			c := exportTestClient(func(_ context.Context, input bin.Encoder, output bin.Decoder) error {
+				calls++
+				if input.(*tg.MessagesGetHistoryRequest).OffsetID != 0 {
+					return exportTestPage(output)
+				}
+				// end the page at the cutoff so skipping it would fetch again.
+				return exportTestPage(output, attachment(13), tc.cutoff)
+			})
+			require.NoError(t, Export(t.Context(), c, exportTestStorage{}, opts))
+			_, ids := readExportList(t, opts.Output)
+			require.Equal(t, []int{13}, ids)
+			require.Equal(t, 1, calls)
+		})
+	}
+}
+
 func TestExportAfterThread(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
@@ -209,32 +249,46 @@ func TestExportAfterThread(t *testing.T) {
 }
 
 func TestExportAfterNothingNew(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "export.json")
-	list := writeExportList(t, filepath.Join(dir, "old.json"), exportList)
-	stdout, err := os.Create(filepath.Join(dir, "stdout.txt"))
-	require.NoError(t, err)
-	saved := os.Stdout
-	os.Stdout = stdout
-	defer func() {
-		os.Stdout = saved
-		_ = stdout.Close()
-	}()
-	c := exportTestClient(func(_ context.Context, input bin.Encoder, output bin.Decoder) error {
-		if input.(*tg.MessagesGetHistoryRequest).OffsetID == 0 {
-			return exportTestPage(output, &tg.Message{ID: 11})
-		}
-		return exportTestPage(output)
-	})
-	require.NoError(t, Export(t.Context(), c, exportTestStorage{}, ExportOptions{
-		Type: ExportTypeId, Input: []int{0, math.MaxInt}, Filter: "true", All: true, Output: path, After: []string{list},
-	}))
-	data, err := os.ReadFile(path)
-	require.NoError(t, err)
-	require.Equal(t, emptyList, string(data))
-	log, err := os.ReadFile(stdout.Name())
-	require.NoError(t, err)
-	require.Contains(t, string(log), "No new messages")
+	for _, tc := range []struct {
+		name       string
+		after      bool
+		filter     string
+		wantIDs    []int
+		wantNotice bool
+	}{
+		{name: "nothing new with after", after: true, filter: "ID == 11", wantIDs: []int{}, wantNotice: true},
+		{name: "messages exported with after", after: true, filter: "true", wantIDs: []int{13}},
+		{name: "no match without after", filter: "false", wantIDs: []int{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			opts := ExportOptions{
+				Type: ExportTypeId, Input: []int{0, math.MaxInt}, Filter: tc.filter, All: true, Output: filepath.Join(dir, "export.json"),
+			}
+			if tc.after {
+				opts.After = []string{writeExportList(t, filepath.Join(dir, "old.json"), exportList)}
+			}
+			c := exportTestClient(func(_ context.Context, input bin.Encoder, output bin.Decoder) error {
+				if input.(*tg.MessagesGetHistoryRequest).OffsetID == 0 {
+					return exportTestPage(output, &tg.Message{ID: 13}, &tg.Message{ID: 11})
+				}
+				return exportTestPage(output)
+			})
+			log, err := captureExportStdout(t, func() error { return Export(t.Context(), c, exportTestStorage{}, opts) })
+			require.NoError(t, err)
+			id, ids := readExportList(t, opts.Output)
+			require.EqualValues(t, 42, id)
+			require.Equal(t, tc.wantIDs, ids)
+			if tc.wantNotice {
+				data, err := os.ReadFile(opts.Output)
+				require.NoError(t, err)
+				require.Equal(t, emptyList, string(data))
+				require.Contains(t, log, noNewMessages)
+			} else {
+				require.NotContains(t, log, noNewMessages)
+			}
+		})
+	}
 }
 
 func TestExportAfterValidation(t *testing.T) {
@@ -259,8 +313,10 @@ func TestExportAfterValidation(t *testing.T) {
 		{"string ID", `{"id":42,"messages":[{"id":11,"type":"message"},{"id":"12","type":"message"}]}`, invalidMessageID},
 		{"missing ID", `{"id":42,"messages":[{"id":11,"type":"message"},{"type":"message"}]}`, invalidMessageID},
 		{"ID above 32 bits", `{"id":42,"messages":[{"id":11,"type":"message"},{"id":3000000000,"type":"message"}]}`, invalidMessageID},
-		{"missing chat ID", `{"messages":[{"id":11,"type":"message"}]}`, "chat ID"},
+		{"missing chat ID", `{"messages":[{"id":11,"type":"message"}]}`, "no chat ID"},
 		{"another chat", `{"id":43,"messages":[{"id":11,"type":"message"}]}`, "chat ID"},
+		{"empty list without chat ID", `{"messages":[]}`, "no chat ID"},
+		{"empty list from another chat", `{"id":43,"messages":[]}`, "has chat ID 43, expected 42"},
 		{"all lists empty", emptyList, "no messages"},
 		{"no eligible messages", `{"id":42,"messages":[{"id":0,"type":"message"},{"id":-1,"type":"message"},{"id":11,"type":"service"}]}`, "no messages"},
 		{"same output", "@output", "same path"},
@@ -340,4 +396,21 @@ func TestExportAfterSymlinkPaths(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, exportList, string(data))
 	})
+}
+
+func TestExportAfterHardLink(t *testing.T) {
+	dir := t.TempDir()
+	old := writeExportList(t, filepath.Join(dir, "old.json"), exportList)
+	alias := filepath.Join(dir, "alias.json")
+	require.NoError(t, os.Link(old, alias))
+	c := exportTestClient(func(_ context.Context, _ bin.Encoder, output bin.Decoder) error {
+		return exportTestPage(output)
+	})
+	err := Export(t.Context(), c, exportTestStorage{}, ExportOptions{
+		Type: ExportTypeId, Input: []int{0, math.MaxInt}, Filter: "true", Output: old, After: []string{alias},
+	})
+	require.ErrorContains(t, err, "same file")
+	data, err := os.ReadFile(old)
+	require.NoError(t, err)
+	require.Equal(t, exportList, string(data))
 }

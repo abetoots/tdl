@@ -10,6 +10,7 @@ import (
 	"github.com/gotd/contrib/middleware/ratelimit"
 	"github.com/gotd/td/telegram"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"golang.org/x/time/rate"
 
 	"github.com/iyear/tdl/app/chat"
@@ -89,35 +90,16 @@ func NewChatExport() *cobra.Command {
 		},
 	}
 
-	const (
-		_type = "type"
-		_chat = "chat"
-		input = "input"
-	)
-
-	cmd.Flags().VarP(&opts.Type, _type, "T", fmt.Sprintf("export type: [%s]", strings.Join(chat.ExportTypeNames(), ", ")))
-	cmd.Flags().StringVarP(&opts.Chat, _chat, "c", "", "chat id or domain. If not specified, 'Saved Messages' will be used")
-
-	// topic id and message id is the same field in tg.MessagesGetRepliesRequest
-	cmd.Flags().IntVar(&opts.Thread, "topic", 0, "specify topic id")
-	cmd.Flags().IntVar(&opts.Thread, "reply", 0, "specify channel post id")
-
-	cmd.Flags().IntSliceVarP(&opts.Input, input, "i", []int{}, "input data, depends on export type")
-	cmd.Flags().StringVarP(&opts.Filter, "filter", "f", "true", "filter messages by expression, defaults to match all messages. Specify '-' to see available fields")
-	cmd.Flags().StringVarP(&opts.Output, "output", "o", "tdl-export.json", "output JSON file path")
-	cmd.Flags().StringArrayVar(&opts.After, "after", nil, "export only messages newer than this JSON list (repeatable)")
-	cmd.Flags().BoolVar(&opts.WithContent, "with-content", false, "export with message content")
-	cmd.Flags().BoolVar(&opts.Raw, "raw", false, "export raw message struct of Telegram MTProto API, useful for debugging")
-	cmd.Flags().BoolVar(&opts.All, "all", false, "export all messages including non-media messages, but still affected by filter and type flag")
+	registerChatExportFlags(cmd.Flags(), &opts)
 
 	// completion and validation
-	_ = cmd.RegisterFlagCompletionFunc(input, func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
+	_ = cmd.RegisterFlagCompletionFunc("input", func(cmd *cobra.Command, args []string, toComplete string) ([]string, cobra.ShellCompDirective) {
 		// if user has already input something, don't do anything
 		if toComplete != "" {
 			return []string{}, cobra.ShellCompDirectiveNoFileComp
 		}
 
-		switch cmd.Flags().Lookup(_type).Value.String() {
+		switch cmd.Flags().Lookup("type").Value.String() {
 		case chat.ExportTypeTime.String():
 			return []string{"0,9999999"}, cobra.ShellCompDirectiveNoFileComp
 		case chat.ExportTypeId.String():
@@ -130,6 +112,23 @@ func NewChatExport() *cobra.Command {
 	})
 
 	return cmd
+}
+
+func registerChatExportFlags(flags *pflag.FlagSet, opts *chat.ExportOptions) {
+	flags.VarP(&opts.Type, "type", "T", fmt.Sprintf("export type: [%s]", strings.Join(chat.ExportTypeNames(), ", ")))
+	flags.StringVarP(&opts.Chat, "chat", "c", "", "chat id or domain. If not specified, 'Saved Messages' will be used")
+
+	// topic id and message id share a field in tg.MessagesGetRepliesRequest
+	flags.IntVar(&opts.Thread, "topic", 0, "specify topic id")
+	flags.IntVar(&opts.Thread, "reply", 0, "specify channel post id")
+
+	flags.IntSliceVarP(&opts.Input, "input", "i", []int{}, "input data, depends on export type")
+	flags.StringVarP(&opts.Filter, "filter", "f", "true", "filter messages by expression, defaults to match all messages. Specify '-' to see available fields")
+	flags.StringVarP(&opts.Output, "output", "o", "tdl-export.json", "output JSON file path")
+	flags.StringArrayVar(&opts.After, "after", nil, "export only messages newer than this JSON list (repeatable)")
+	flags.BoolVar(&opts.WithContent, "with-content", false, "export with message content")
+	flags.BoolVar(&opts.Raw, "raw", false, "export raw message struct of Telegram MTProto API, useful for debugging")
+	flags.BoolVar(&opts.All, "all", false, "export all messages including non-media messages, but still affected by filter and type flag")
 }
 
 func NewChatUsers() *cobra.Command {
