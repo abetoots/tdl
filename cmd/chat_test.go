@@ -18,4 +18,5 @@ func TestChatExportAfterFlags(t *testing.T) {
 	require.Empty(t, flags.Lookup("after").Shorthand)
 	require.Equal(t, "ID > 0", opts.Filter)
 	require.Equal(t, "tdl-export.json", flags.Lookup("output").DefValue)
+	require.NotNil(t, NewChatExport().Flags().Lookup("after"))
 }

@@ -65,6 +65,7 @@ func readExportIDs(ctx context.Context, path string) (int64, int, error) {
 	d := jx.Decode(f, 4096)
 	var chatID int64
 	highest := 0
+	sawMessages := false
 	if err := d.Obj(func(d *jx.Decoder, key string) error {
 		switch {
 		case key == exportIDField && d.Next() == jx.Number:
@@ -72,6 +73,7 @@ func readExportIDs(ctx context.Context, path string) (int64, int, error) {
 			chatID, err = d.Int64()
 			return err
 		case key == "messages" && d.Next() == jx.Array:
+			sawMessages = true
 			return d.Arr(func(d *jx.Decoder) error {
 				if err := ctx.Err(); err != nil {
 					return err
@@ -88,6 +90,9 @@ func readExportIDs(ctx context.Context, path string) (int64, int, error) {
 	}
 	switch err := d.Skip(); err {
 	case io.EOF:
+		if !sawMessages {
+			return 0, 0, errors.New("no messages array")
+		}
 		return chatID, highest, nil
 	case nil:
 		return 0, 0, errors.New("unexpected JSON after export list")
