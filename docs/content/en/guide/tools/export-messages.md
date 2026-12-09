@@ -60,7 +60,7 @@ tdl chat export -c CHAT --after old.json -o new.json
 tdl dl -f new.json
 {{< /command >}}
 
-`--after` reads only the list, not your downloads: it works whether or not `tdl dl -f old.json` finished, and files you moved or deleted don't matter. Keep the list file itself, because the next round needs it.
+`--after` reads only the list, not your downloads: it works whether or not `tdl dl -f old.json` finished, and files you moved or deleted don't matter. `new.json` doesn't include what `old.json`'s download missed: get those from `old.json` itself. Keep the list file, because the next round needs it.
 
 For later rounds, repeat `--after` for each list, for example `--after old.json --after new.json`, and choose a fresh output path. The export includes only messages above the highest message ID across those lists. Changing `--topic`, `--reply`, `-f`, `--all`, or the range between rounds can leave messages below the next cutoff missing from every list.
 
