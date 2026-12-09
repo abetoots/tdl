@@ -60,7 +60,7 @@ tdl chat export -c CHAT --after old.json -o new.json
 tdl dl -f new.json
 {{< /command >}}
 
-`--after` 只读取列表，不检查已下载的文件：无论 `tdl dl -f old.json` 是否已完成都可以使用，移动或删除过的文件也没有影响。`old.json` 中未下载完的文件不会出现在 `new.json` 中，请继续通过 `old.json` 下载。请保留列表文件本身，下一轮导出需要用到它。
+`--after` 只读取列表，不检查已下载的文件：无论 `tdl dl -f old.json` 是否已完成都可以使用，移动或删除过的文件也没有影响。`old.json` 的下载遗漏的内容不会出现在 `new.json` 中，请从 `old.json` 本身获取。请保留列表文件本身，下一轮导出需要用到它。
 
 后续导出时，可以为每份列表重复指定 `--after`，例如 `--after old.json --after new.json`，并选择新的输出路径。导出只包含消息 ID 大于这些列表中最大消息 ID 的消息。两轮之间更改 `--topic`、`--reply`、`-f`、`--all` 或导出范围，可能导致低于下一轮截止 ID 的部分消息未收录在任何列表中。
 
